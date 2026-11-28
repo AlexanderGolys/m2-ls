@@ -363,12 +363,21 @@ where
         {
             return name
                 .and_then(|name| {
-                    checker.resolve_external_call_return_type(
+                    let documented = checker.resolve_external_call_return_type(
                         &ObjectName::new(name),
                         &facts.argument_types,
                         &facts.literal_options,
                         position,
                         &knowledge,
+                    )?;
+                    // The program's own installations may return what they
+                    // declare instead of the documented type.
+                    Some(
+                        checker
+                            .overriding_codomains(name, facts.argument_types.len())
+                            .fold(documented, |result, codomain| {
+                                result | InferredType::upward_from_id(codomain.clone())
+                            }),
                     )
                 })
                 .unwrap_or_else(InferredType::unknown);

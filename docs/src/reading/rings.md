@@ -64,9 +64,16 @@ ideal(x^2, y)                -- = ideal with 2 generators
   interpreter computes these natively and ignores installed methods, so the
   result cannot depend on the rest of the program. Division by zero, a
   result beyond 128 bits and an exponent above 4096 are not evaluated.
-- **Names.** A name is followed to its value only when the program assigns
-  it exactly once, so the value cannot depend on control flow. `m = 2` and
-  `m = m + 1` leave `m` unknown.
+- **Names.** A name has the value its assignment gives it only when the
+  program assigns it exactly once, in a scope enclosing the use, so the
+  value cannot depend on control flow. `m = 2` and `m = m + 1` leave `m`
+  unknown, and so does `m = 2` followed by `if c then m = 3` or by a
+  function assigning `m`.
+- **Types.** Some values follow from a type alone. `instance(x, T)` is
+  `true` when every class `x` may have lies within `T`, and `false` when
+  none can: in `f ZZ := n -> instance(n, Number)` it is `true`, with
+  `String` it is `false`. A connective one operand decides needs nothing of
+  the other: `false and x` is `false`.
 - **Rings.** `numgens`, `dim` and `char` of `ZZ`, `QQ`, `ZZ/p`, `GF q` and
   polynomial rings over them (a polynomial ring adds its variables to the
   dimension of its coefficient ring). A quotient by an ideal, `RR` and `CC`
@@ -76,6 +83,12 @@ ideal(x^2, y)                -- = ideal with 2 generators
   has its generator count.
 
 A bare literal or name shows nothing, since it would only repeat itself.
+
+Every operation evaluated is a rule registered for it, which reads what is
+known of each argument, its type and its value, and answers when that
+decides the result. The same values drive the hints
+[`S26` and `S34`](../writing/diagnostics.md): a condition with one value,
+and an `and` or `or` with a decided operand.
 
 ## Mistakes caught { #diagnostics }
 

@@ -2284,6 +2284,92 @@ async fn forwarding_callbacks_have_separate_rules_and_quick_fixes() {
 /// Style simplifications are hints naming the shorter form, and their rewrite
 /// is the hint's preferred quick fix. Where the hint is turned off, the
 /// rewrite stays available as a refactor.
+/// An `and` or `or` with an operand the program decides, by a value or by a
+/// type, shortens to the other operand or to a truth value; an operand whose
+/// evaluation has an effect is never dropped.
+#[tokio::test]
+async fn decided_boolean_operands_shorten_with_quick_fixes() {
+    let typed = "leadsWithNumber = method()\nleadsWithNumber Thing := x -> (\n    \
+                 e := expression x;\n    {}\n    )\n";
+    let cases = [
+        (
+            typed.replace("{}", "instance(e, Expression) and leadsWithNumber e"),
+            3,
+            Some("leadsWithNumber e"),
+        ),
+        (
+            typed.replace("{}", "instance(e, String) or leadsWithNumber e"),
+            3,
+            Some("leadsWithNumber e"),
+        ),
+        (
+            typed.replace("{}", "instance(e, String) and leadsWithNumber e"),
+            3,
+            Some("false"),
+        ),
+        (
+            typed.replace("{}", "leadsWithNumber e and 2 > 1"),
+            3,
+            Some("leadsWithNumber e"),
+        ),
+        // The call would no longer run.
+        (typed.replace("{}", "leadsWithNumber e and false"), 3, None),
+        (
+            typed.replace("{}", "(print e; true) and leadsWithNumber e"),
+            3,
+            None,
+        ),
+        // Nothing is known of an untyped parameter.
+        ("f = (x, y) -> instance(x, ZZ) and y\n".to_string(), 0, None),
+    ];
+    let mut session = DocumentSession::open(&cases[0].0).await;
+
+    for (source, line, shortened) in cases {
+        session.replace(&source).await;
+        let hints = session
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic["code"] == "S34")
+            .cloned()
+            .collect::<Vec<_>>();
+        let Some(shortened) = shortened else {
+            assert!(hints.is_empty(), "`{source}` keeps its operands: {hints:?}");
+            continue;
+        };
+        assert_eq!(hints.len(), 1, "`{source}` should have one S34 hint");
+        assert_eq!(hints[0]["severity"], 4, "S34 is a hint");
+        assert_eq!(
+            hints[0]["message"],
+            format!("An operand here always has one value, so this is `{shortened}`")
+        );
+
+        let uri = session.uri().to_string();
+        let start = json!({"line": line, "character": 4});
+        let diagnostics = session.diagnostics().to_vec();
+        let response = session
+            .request(
+                "textDocument/codeAction",
+                json!({
+                    "textDocument": {"uri": uri},
+                    "range": {"start": start, "end": start},
+                    "context": {"diagnostics": diagnostics}
+                }),
+            )
+            .await;
+        let action = response_array(&response)
+            .iter()
+            .find(|action| action["title"] == "Remove decided operand")
+            .unwrap_or_else(|| panic!("expected the quick fix for `{source}`"))
+            .clone();
+        assert_eq!(action["kind"], "quickfix", "`{source}`");
+        assert!(
+            action["edit"].to_string().contains(shortened),
+            "`{source}` should become `{shortened}`: {}",
+            action["edit"]
+        );
+    }
+}
+
 #[tokio::test]
 async fn expression_simplifications_are_hints_with_quick_fixes() {
     let cases = [

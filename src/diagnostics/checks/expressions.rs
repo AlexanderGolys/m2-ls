@@ -610,6 +610,9 @@ impl<'a> ExpressionChecks<'a, '_> {
                 let summary = match site.kind {
                     kind if kind.is_coalescence() => "This conditional can be simplified to",
                     RewriteKind::InlinedNullBinding => "This local only feeds a null test; use",
+                    RewriteKind::DecidedOperand => {
+                        "An operand here always has one value, so this is"
+                    }
                     kind if kind.is_simplification() => "This expression can be simplified to",
                     _ => return None,
                 };
@@ -1970,6 +1973,12 @@ mod tests {
             (
                 "instance = (a, b) -> false\nif instance(3, ZZ) then 1\n".to_string(),
                 "a redefined `instance`",
+            ),
+            (
+                "Foo = new Type of HashTable\nexpression Foo := ZZ => x -> 3\n\
+                 e = expression new Foo\nif instance(e, Expression) then 1\n"
+                    .to_string(),
+                "an installation declaring another codomain",
             ),
         ] {
             assert_eq!(decided(&text), [] as [bool; 0], "{why}: {text:?}");

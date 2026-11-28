@@ -378,6 +378,20 @@ REDUNDANT_BOOLEAN_COMPARISON {
         severity: HINT,
     }
 
+    /// An `and` or `or` with an operand whose value the program decides, by
+    /// a value or by a type, so that the connective is the other operand or
+    /// a truth value.
+    ///
+    /// ```m2
+    /// e := expression x;
+    /// instance(e, Expression) and leadsWithNumber e
+    /// ```
+DECIDED_BOOLEAN_OPERAND {
+        code: "S34",
+        name: "decided-boolean-operand",
+        severity: HINT,
+    }
+
     /// A `try` with a repeated success value or redundant null fallback.
     ///
     /// ```m2

@@ -110,6 +110,7 @@ next.
 | `S11` | `null-return-guard` | hint | an unused `if x === null then return y` guard expressible as `x ?? return y` |
 | `S12` | `mapped-composition` | hint | `apply(rows, x -> f(g(x)))` expressible as `rows / f @@ g` |
 | `S13` | `redundant-boolean-comparison` | hint | a known Boolean strictly compared with `true` or `false` |
+| `S34` | `decided-boolean-operand` | hint | an `and` or `or` with an operand whose value the program decides, by a value or by a type: `instance(e, Expression) and f e` where `e` is an `Expression` |
 | `S15` | `simplifiable-try` | hint | a `try` with a repeated success value or redundant `null` fallback |
 | `S33` | `redundant-coalesced-try` | hint | `(try f x) ?? y` expressible as `f x ?? y`, since `??` already turns an error on its left into the fallback |
 | `S16` | `simplifiable-if-condition` | hint | an `if` condition with an invertible comparison or cancellable double negation |
@@ -123,7 +124,7 @@ next.
 | `S24` | `inline-null-binding` | hint | `v := e; if v =!= null then y = v else y = w` expressible as `y = e ?? w`, dropping the local |
 | `S32` | `error-catching-rewrite` | hint | a `??` rewrite of `S04`, `S11` or `S24` whose tested value may fail, which `??` would turn into the fallback; only with [`errorCatchingRewrites`](../getting-started/configuration.md#diagnostics) |
 | `S25` | `prefer-augmented-assignment` | hint | `prefix = prefix \| "X"` expressible as `prefix \|= "X"`, for a symbol target and an operator with an augmented form |
-| `S26` | `constant-condition` | hint | an `if` or `while` condition computed from literals alone, as `if 2^10 > 1000`, so one branch never runs |
+| `S26` | `constant-condition` | hint | an `if` or `while` condition with one value, as `if 2^10 > 1000` or, in a method on `ZZ`, `if instance(n, Number)`, so one branch never runs; a bare `true` or `false` is left alone |
 | `S27` | `redundant-method-codomain` | hint | an installation annotation repeats its method declaration’s `TypicalValue`; fix: remove the annotation and inherit the default |
 | `S28` | `composed-lambda` | hint | `x -> foo bar x` expressible as `foo @@ bar`, with named unary functions |
 | `S29` | `prefer-for-loop` | hint | a local counter initialized before a `while`, incremented once per iteration, and unused outside the loop |

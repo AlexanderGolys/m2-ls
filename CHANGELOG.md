@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Compile-time evaluation is a module of its own: each operation it computes
+  is a rule registered with the closure computing it from what is known of
+  its arguments, their types and their values. A name keeps the value its
+  single assignment gives it, next to its type.
+- Values follow from types as well: `instance(x, T)` is decided when the
+  classes `x` may have all lie within `T`, or none can.
+- S26 `constant-condition` reports every condition with one value, through
+  names assigned once included (`DEBUG = false` then `if not DEBUG`); only a
+  bare `true` or `false` is left alone. A name a branch or a function may
+  assign again is no longer followed.
+- New hint S34 `decided-boolean-operand` with the quick fix "Remove decided
+  operand": `instance(e, Expression) and f e` becomes `f e` where `e` is an
+  `Expression`.
+- A call of a library method has its documented type or the codomain one
+  of the file's own installations on it declares, as
+  `expression Foo := ZZ => x -> 3` does.
+- `numgens(QQ[x, y])` and `dim(QQ[a, b, c])` written out in place evaluate.
+
 ## 2.11.0 - 2026-11-22
 
 - T03's "Declare `TypicalValue => …`" quick fix inserts the option into the

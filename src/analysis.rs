@@ -1119,6 +1119,28 @@ impl Analysis {
             .rev()
     }
 
+    /// The codomains the program's own installations on the library method
+    /// `name` declare for `arity` arguments. A library method returns its
+    /// documented typical value unless an installation says otherwise for
+    /// its own domain, as `expression Foo := ZZ => x -> 3` does.
+    pub fn overriding_codomains<'a>(
+        &'a self,
+        name: &'a str,
+        arity: usize,
+    ) -> impl Iterator<Item = &'a ObjectName> + 'a {
+        self.registry
+            .installations
+            .iter()
+            .filter(move |installation| {
+                matches!(&installation.method.head, MethodHead::Function(head) if head.name() == name)
+                    && installation.expected_argument_arity == arity
+                    && installation
+                        .codomain_origin
+                        .is_some_and(|origin| origin != CodomainOrigin::TypicalValue)
+            })
+            .filter_map(|installation| installation.method.codomain.as_ref())
+    }
+
     /// Source installations for the selected callable that are effective at this source position.
     fn method_installations_for_at<'a>(
         &'a self,

@@ -207,6 +207,40 @@ where
             .then(|| name.text())
     }
 
+    /// Whether evaluating `expression` does nothing but compute its value,
+    /// so that code no longer running it behaves the same: it reads names
+    /// and literals, applies library functions this module evaluates, and
+    /// uses operators only where their value is known, which rules out a
+    /// method the program installs on them.
+    pub fn is_effect_free(&self, mut expression: &'ast Expr) -> bool {
+        // Statements before a parenthesized value run for their effect.
+        while let Expr::Paren(holder) = expression {
+            let (true, Some(held)) = (holder.stmts.is_empty(), holder.expr.as_deref()) else {
+                return false;
+            };
+            expression = held;
+        }
+        match expression {
+            Expr::Literal(_) | Expr::Symbol(_) => true,
+            Expr::Prefix(prefix) => {
+                self.value(expression).is_some() && self.is_effect_free(&prefix.expr)
+            }
+            Expr::Binary(call) if matches!(call.op, BinaryOperator::Space(_)) => {
+                self.library_callable(&call.left)
+                    .is_some_and(|callable| Rules::get().knows(OperationName::Call(callable)))
+                    && call.right.arguments().into_iter().all(|argument| {
+                        argument.is_some_and(|argument| self.is_effect_free(argument))
+                    })
+            }
+            Expr::Binary(operation) => {
+                self.value(expression).is_some()
+                    && self.is_effect_free(&operation.left)
+                    && self.is_effect_free(&operation.right)
+            }
+            _ => false,
+        }
+    }
+
     /// The value of the application `whole`: a ring or object it writes out,
     /// or a library function computed from its arguments.
     fn application(&self, whole: &'ast Expr, call: &'ast ExprBinary) -> Option<KnownValue> {

@@ -31,12 +31,14 @@ mod augmented_assignment;
 mod boolean_comparison;
 mod composition;
 mod constructor_call;
+mod decided_operand;
 mod null_binding;
 mod unary_call;
 
 use boolean_comparison::BooleanComparison;
 use composition::{LambdaComposition, MappingComposition};
 use constructor_call::ConstructorCall;
+use decided_operand::DecidedOperands;
 use unary_call::UnarySymbolCall;
 
 /// What a rewrite site simplifies.
@@ -61,6 +63,8 @@ pub enum RewriteKind {
     LambdaComposition,
     /// A Boolean expression strictly compared with `true` or `false`.
     BooleanComparison,
+    /// An `and` or `or` with an operand whose value the program decides.
+    DecidedOperand,
     /// A callback forwarding its parameter after a fixed first argument.
     PartialApplicationLambda,
     /// A `new ... from ...` expression using a self-initializing metaclass.
@@ -93,6 +97,7 @@ impl RewriteKind {
                 | Self::MappingComposition
                 | Self::LambdaComposition
                 | Self::BooleanComparison
+                | Self::DecidedOperand
                 | Self::PartialApplicationLambda
                 | Self::SelfInitializingConstructor
                 | Self::HeaderConstructor
@@ -119,6 +124,7 @@ impl RewriteKind {
             Self::MappingComposition => &catalog::MAPPED_COMPOSITION,
             Self::LambdaComposition => &catalog::COMPOSED_LAMBDA,
             Self::BooleanComparison => &catalog::REDUNDANT_BOOLEAN_COMPARISON,
+            Self::DecidedOperand => &catalog::DECIDED_BOOLEAN_OPERAND,
             Self::PartialApplicationLambda => &catalog::PARTIAL_APPLICATION_LAMBDA,
             Self::SelfInitializingConstructor => &catalog::SELF_INITIALIZING_CONSTRUCTOR,
             Self::HeaderConstructor => &catalog::HEADER_CONSTRUCTOR,
@@ -205,7 +211,8 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
         collector.sites
     }
 
-    /// Collects rewrites and validates those requiring name and type facts.
+    /// Collects rewrites and validates those requiring name and type facts,
+    /// with those only compile-time evaluation finds.
     /// Use this entry point for diagnostics and actions so both offer the same
     /// edits, including when a hint is suppressed or fixing the whole file.
     pub fn collect_analyzed(
@@ -217,6 +224,8 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
     where
         Source: SyntaxSource,
     {
+        let cells = cells.into_iter().collect::<Vec<_>>();
+        let decided = DecidedOperands::sites(&cells, source, analysis, knowledge);
         Self::collect(cells, source)
             .into_iter()
             .filter_map(|mut site| {
@@ -256,6 +265,7 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
                 };
                 applicable.then_some(site)
             })
+            .chain(decided)
             .collect()
     }
 

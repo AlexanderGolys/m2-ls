@@ -140,6 +140,17 @@ Unknown and non-Boolean subjects keep their strict test. For example,
 `null === true` is `false`, while a bare `null` is not a valid Boolean
 condition. Comparisons using `==` or `!=` are left unchanged.
 
+**Remove decided operand** — `S34`
+: `instance(e, Expression) and leadsWithNumber e` → `leadsWithNumber e`,
+  when `e` is known to be an `Expression`. An operand that
+  [compile-time evaluation](../reading/rings.md#computed-values) decides
+  leaves `and` and `or` to the other operand, or decides them: `true and x`
+  and `false or x` are `x`, `false and x` is `false`, `true or x` is `true`.
+
+An operand is dropped only when evaluating it has no effect: it reads names
+and literals and applies library functions the evaluation knows. `ready() and
+true` becomes `ready()`, while `ready() and false` keeps its call.
+
 **Replace lambda with composition** — `S28`
 : `x -> foo bar x` → `foo @@ bar`; `x -> foo(bar(x))` has the same rewrite.
   Both calls must be unary and use lowercase function names independent of
