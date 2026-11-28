@@ -4,7 +4,6 @@
 //! condition that has one value whatever else happens.
 
 use m2_syn::nodes::{BinaryOperator, Expr, Literal};
-use m2_syn::visit::{self, Visit};
 use m2_syn::Token;
 
 use super::ExpressionChecks;
@@ -20,31 +19,41 @@ const MATRIX_CLASS: &str = "Matrix";
 /// The calls that give a matrix its dimensions.
 const MATRIX_BUILDERS: [&str; 2] = ["matrix", "transpose"];
 
-/// Finds a name the program defines among the symbols of an expression.
-struct DefinedNames<'check, 'a, 'context> {
-    /// The checks whose analysis answers which names the program defines.
-    checks: &'check ExpressionChecks<'a, 'context>,
-    /// Whether such a name was found.
-    found: bool,
+/// The truth values written out, which as a whole condition are an idiom:
+/// `while true do ...`.
+const TRUTH_LITERALS: [&str; 2] = ["true", "false"];
+
+/// A construct running code under a condition, with what a condition of one
+/// value means for it.
+#[derive(Debug, Clone, Copy)]
+enum Conditional {
+    /// An `if`, with or without an `else` branch.
+    If {
+        /// Whether an `else` branch follows the `then` branch.
+        has_else: bool,
+    },
+    /// A `while` loop.
+    While,
 }
 
-impl<'ast> Visit<'ast> for DefinedNames<'_, '_, '_> {
-    fn visit_expr(&mut self, expression: &'ast Expr) {
-        if let Expr::Symbol(symbol) = expression {
-            self.found |= self
-                .checks
-                .context
-                .source
-                .range_for_syntax(symbol)
-                .and_then(|range| {
-                    self.checks
-                        .context
-                        .analysis
-                        .get_binding_at(symbol.text(), range.start)
-                })
-                .is_some();
+impl Conditional {
+    /// The keyword opening the construct.
+    fn keyword(self) -> &'static str {
+        match self {
+            Self::If { .. } => "if",
+            Self::While => "while",
         }
-        visit::visit_expr(self, expression);
+    }
+
+    /// What follows from the condition always being `value`.
+    fn consequence(self, value: bool) -> &'static str {
+        match (self, value) {
+            (Self::If { has_else: true }, true) => "the `else` branch never runs",
+            (Self::If { has_else: false }, true) => "the `then` branch always runs",
+            (Self::If { .. }, false) => "the `then` branch never runs",
+            (Self::While, true) => "the loop runs until something leaves it",
+            (Self::While, false) => "the loop body never runs",
+        }
     }
 }
 
@@ -57,8 +66,16 @@ impl<'a> ExpressionChecks<'a, '_> {
         knowledge: &ObjectRegistryView<'_>,
     ) {
         match expression {
-            Expr::If(node) => self.constant_condition("if", &node.cond, knowledge),
-            Expr::While(node) => self.constant_condition("while", &node.cond, knowledge),
+            Expr::If(node) => self.constant_condition(
+                Conditional::If {
+                    has_else: node.else_clause.is_some(),
+                },
+                &node.cond,
+                knowledge,
+            ),
+            Expr::While(node) => {
+                self.constant_condition(Conditional::While, &node.cond, knowledge);
+            }
             Expr::Binary(binary) if !matches!(binary.op, BinaryOperator::Space(_)) => {
                 let Some(operands) = binary.infix_operands() else {
                     return;
@@ -93,9 +110,7 @@ impl<'a> ExpressionChecks<'a, '_> {
     ) -> Option<KnownValue> {
         let checker = TypeChecker::new(self.context.analysis, knowledge);
         let session = InferenceSession::new(&checker, self.context.source, self.snapshot);
-        // Bound first: the tail temporary would outlive `session`.
-        let value = session.ring_values(0).constant(expression);
-        value
+        session.evaluator().value(expression)
     }
 
     /// A number divided by an exact zero written out, which Macaulay2
@@ -200,49 +215,32 @@ impl<'a> ExpressionChecks<'a, '_> {
         format!("Cannot compute the {left} {operator} the {right}: {reason}")
     }
 
-    /// A condition of `if` or `while` computed from literals alone, which has
-    /// one value.
+    /// A condition of `if` or `while` that has one value. A truth value
+    /// written out as the whole condition is deliberate and not reported.
     fn constant_condition(
         &mut self,
-        construct: &str,
+        construct: Conditional,
         condition: &'a Expr,
         knowledge: &ObjectRegistryView<'_>,
     ) {
-        let computes = matches!(
-            condition.unparenthesized(),
-            Some(
-                Expr::Binary(_)
-                    | Expr::Field(_)
-                    | Expr::Prefix(_)
-                    | Expr::Postfix(_)
-                    | Expr::Break(_)
-                    | Expr::Continue(_)
-                    | Expr::Return(_)
-            )
-        );
-        // A condition on a name the program defines is a setting, `not DEBUG`,
-        // however constant that name is.
-        let mut names = DefinedNames {
-            checks: self,
-            found: false,
-        };
-        names.visit_expr(condition);
-        if !computes || names.found {
+        if condition
+            .unparenthesized()
+            .and_then(Expr::symbol_name)
+            .is_some_and(|name| TRUTH_LITERALS.contains(&name))
+        {
             return;
         }
         let Some(KnownValue::Boolean(value)) = self.determined_value(condition, knowledge) else {
             return;
         };
-        let consequence = match (construct, value) {
-            ("if", true) => "the `else` branch never runs",
-            ("if", false) => "the `then` branch never runs",
-            (_, true) => "the loop runs until something leaves it",
-            (_, false) => "the loop body never runs",
-        };
         self.spawn(
             &catalog::CONSTANT_CONDITION,
             condition,
-            format!("This `{construct}` condition is always `{value}`: {consequence}"),
+            format!(
+                "This `{}` condition is always `{value}`: {}",
+                construct.keyword(),
+                construct.consequence(value)
+            ),
         );
     }
 }

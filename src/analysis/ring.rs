@@ -9,7 +9,6 @@ use super::first_pass::BindingFact;
 use crate::source::SyntaxSource;
 use crate::syntax::Applications;
 
-use super::inference::session::InferenceSession;
 use super::known_value::KnownValue;
 use super::typechecker::TypeChecker;
 
@@ -665,7 +664,7 @@ impl RingSemantics {
 
 impl Analysis {
     /// Registers the statically recognizable generators the ring value
-    /// assigned to `ring` declares, and the ring value itself.
+    /// assigned to `ring` declares.
     pub fn collect_ring_generator_bindings(
         &mut self,
         ring: &Symbol,
@@ -675,14 +674,6 @@ impl Analysis {
         knowledge: &(impl TypeKnowledge + ?Sized),
     ) {
         let ring_name = ring.text();
-        // Generators rebound to a quotient are registered at the ring's own
-        // target range, so its state is resolved before they take that key.
-        let ring_state = source.range_for_syntax(ring).and_then(|range| {
-            self.registry
-                .binding_states_by_range
-                .get(&source_range_key(range))
-                .copied()
-        });
         let bare = |symbol: &Symbol| self.is_bare_symbol(symbol, source, knowledge);
         let mut calls = Applications::default();
         calls.visit_expr(value);
@@ -722,19 +713,6 @@ impl Analysis {
         self.registry
             .ring_generators
             .insert(ObjectName::new(ring_name), generators);
-
-        let checker = TypeChecker::new(self, knowledge);
-        let session = InferenceSession::new(&checker, source, source.syntax());
-        let value = session.ring_values(scope_idx).value(value);
-        if let Some(state) = ring_state.and_then(|id| {
-            self.registry
-                .bindings
-                .get_mut(id.binding.0 as usize)?
-                .states
-                .get_mut(id.state)
-        }) {
-            state.known_value = value.map(KnownValue::Ring);
-        }
     }
 
     /// Whether `symbol` evaluates to itself: nothing the analysis sees binds

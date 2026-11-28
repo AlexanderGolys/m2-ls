@@ -1824,9 +1824,9 @@ mod tests {
     }
 
     /// What compile-time evaluation proves is reported: matrices that cannot
-    /// combine, a division by a zero written out, and a condition computed
-    /// from literals; names that merely hold constants are settings, and
-    /// inexact or unknown operands prove nothing.
+    /// combine, a division by a zero written out, and a condition with one
+    /// value, through names assigned once included; inexact or unknown
+    /// operands and names assigned conditionally prove nothing.
     #[test]
     fn determined_values_prove_failures_and_constant_conditions() {
         let builtins = ObjectRegistry::load(crate::catalog::test_corpus());
@@ -1859,16 +1859,40 @@ mod tests {
         assert_eq!(codes("1/0.\n"), [], "an inexact zero divides to infinity");
         assert_eq!(codes("1.0/0.\n"), []);
         assert_eq!(codes("x/0\n"), [], "an unknown dividend proves nothing");
-        for text in ["if 2^10 > 1000 then 1 else 2\n", "while 1 > 2 do 3\n"] {
-            assert_eq!(codes(text), [catalog::CONSTANT_CONDITION.code], "{text:?}");
-        }
         for text in [
-            "if true then 1\n",
+            "if 2^10 > 1000 then 1 else 2\n",
+            "while 1 > 2 do 3\n",
             "n = 4\nif n > 3 then 1\n",
             "DEBUG = false\nif not DEBUG then 1\n",
-            "if f x then 1\n",
+            "DEBUG = false\nif DEBUG then 1\n",
+            "R = QQ[x, y]\nif numgens R == 2 then 1\n",
+            "if numgens(QQ[x, y]) == 2 then 1\n",
+            "if f x and 1 > 2 then 1\n",
+            "n = 4\nf = () -> if n > 3 then 1\n",
         ] {
-            assert_eq!(codes(text), [], "{text:?}");
+            assert_eq!(codes(text), [catalog::CONSTANT_CONDITION.code], "{text:?}");
+        }
+        for (text, why) in [
+            (
+                "if true then 1\n",
+                "a truth value written out is deliberate",
+            ),
+            ("if f x then 1\n", "an unknown call has no value"),
+            ("n = 4\nn = 5\nif n > 3 then 1\n", "a name assigned twice"),
+            (
+                "if c then n = 4\nif n > 3 then 1\n",
+                "a name a branch assigns",
+            ),
+            (
+                "f = () -> (n = 4)\nif n > 3 then 1\n",
+                "a name a function assigns",
+            ),
+            (
+                "gcd = (a, b) -> 1\nif gcd(12, 18) == 6 then 1\n",
+                "a redefined function",
+            ),
+        ] {
+            assert_eq!(codes(text), [], "{why}: {text:?}");
         }
     }
 

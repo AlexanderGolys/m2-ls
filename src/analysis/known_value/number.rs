@@ -47,6 +47,11 @@ impl ExactNumber {
         }
     }
 
+    /// The integer counting `value` things, absent past the integers held.
+    pub fn count(value: usize) -> Option<Self> {
+        i128::try_from(value).ok().map(Self::integer)
+    }
+
     /// The fraction `numerator/denominator` as Macaulay2's `/` builds it: a
     /// `QQ` value, absent for a zero denominator.
     pub fn quotient(numerator: i128, denominator: i128) -> Option<Self> {

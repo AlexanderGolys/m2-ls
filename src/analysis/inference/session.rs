@@ -11,7 +11,8 @@ use m2_syn::{nodes::*, Spanned};
 use tower_lsp::lsp_types::Position;
 
 use crate::analysis::{
-    CallStaticFacts, CellOutput, Operator, OutputHistory, OutputReference, TypeChecker,
+    CallStaticFacts, CellOutput, Evaluator, KnownValue, Operator, OutputHistory, OutputReference,
+    TypeChecker,
 };
 use crate::node_metadata::SyntaxSnapshot;
 use crate::object_registry::{ObjectKnowledge, ObjectName, OperatorForm};
@@ -54,6 +55,8 @@ pub struct InferenceSession<'ast, 'request, S: ?Sized, K: ?Sized> {
     expressions: OnceCell<HashMap<SourceRangeKey, &'ast Expr>>,
     /// Results for exact AST allocations in their requested lexical scopes.
     cache: RefCell<HashMap<(ExpressionIdentity<'ast>, usize), InferredType>>,
+    /// Values of exact AST allocations, absent ones included.
+    values: RefCell<HashMap<ExpressionIdentity<'ast>, Option<KnownValue>>>,
     /// Outputs of the leading inputs, grown as output references need them.
     outputs: RefCell<OutputHistory>,
 }
@@ -75,6 +78,7 @@ where
             snapshot,
             expressions: OnceCell::new(),
             cache: RefCell::new(HashMap::new()),
+            values: RefCell::new(HashMap::new()),
             outputs: RefCell::new(OutputHistory::new(InferredType::exact_from_id(
                 TypeRole::Symbol.object_name(),
             ))),
@@ -94,6 +98,36 @@ where
             scope,
             |expression, scope| self.infer(expression, scope),
         )
+    }
+
+    /// Compile-time evaluation sharing this session's types and values.
+    pub fn evaluator(&self) -> Evaluator<'_, 'ast, 'request, S, K> {
+        Evaluator::new(self)
+    }
+
+    /// The value of `expression` as `compute` finds it, computed once.
+    pub fn remembered_value(
+        &self,
+        expression: &'ast Expr,
+        compute: impl FnOnce() -> Option<KnownValue>,
+    ) -> Option<KnownValue> {
+        let key = ExpressionIdentity(expression);
+        if let Some(value) = self.values.borrow().get(&key) {
+            return value.clone();
+        }
+        let value = compute();
+        self.values.borrow_mut().insert(key, value.clone());
+        value
+    }
+
+    /// The analysis and knowledge every query of this session reads.
+    pub fn checker(&self) -> &'request TypeChecker<'request, 'request, K> {
+        self.checker
+    }
+
+    /// The source mapping typed syntax to text and coordinates.
+    pub fn source(&self) -> &'request S {
+        self.source
     }
 
     /// Binds expression rules to one lexical scope without creating another cache.

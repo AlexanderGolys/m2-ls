@@ -13,6 +13,7 @@
 use crate::node_metadata::SyntaxSnapshot;
 mod control_flow;
 mod enrichment;
+mod evaluation;
 mod first_pass;
 mod installation;
 
@@ -27,6 +28,7 @@ mod semantic_tokens;
 mod syntax_roles;
 mod typechecker;
 
+pub use evaluation::Evaluator;
 pub use known_value::{KnownValue, MatrixShape};
 pub use output_history::{CellOutput, OutputHistory, OutputReference};
 pub use ring::RingVariableError;
@@ -925,6 +927,23 @@ impl Analysis {
     /// Binding record addressed by the supplied stable identity.
     fn binding(&self, binding_id: BindingId) -> Option<&BindingInfo> {
         self.registry.bindings.get(binding_id.0 as usize)
+    }
+
+    /// The binding state the assignment target at `target` wrote.
+    fn binding_state_assigned_at(&self, target: TextRange) -> Option<BindingStateId> {
+        self.registry
+            .binding_states_by_range
+            .get(&source_range_key(target))
+            .copied()
+    }
+
+    /// Binding state addressed by the supplied stable identity.
+    fn binding_state_mut(&mut self, id: BindingStateId) -> Option<&mut BindingStateInfo> {
+        self.registry
+            .bindings
+            .get_mut(id.binding.0 as usize)?
+            .states
+            .get_mut(id.state)
     }
 
     /// Later assignment of this name used as an anchor before its first visible write.

@@ -102,7 +102,7 @@ where
             return None;
         };
         match &self.binding(symbol)?.state.known_value {
-            Some(KnownValue::Ring(value)) => Some(value),
+            Some(KnownValue::Ring(ring)) => Some(&ring.structure),
             _ => None,
         }
     }

@@ -40,6 +40,27 @@ impl Display for RingProperties {
     }
 }
 
+/// A ring the program determines: the variables its subscripts select, and
+/// its invariants where they follow. `QQ[x, y]` has the variables `x`, `y` and
+/// the invariants "2 variables, char 0, dim 2"; `R/I` keeps the variables of
+/// `R` and has no known invariants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownRing {
+    /// Which variables the subscripts of the ring select.
+    pub structure: RingValue,
+    /// Generator count, characteristic and dimension, where determined.
+    pub properties: Option<RingProperties>,
+}
+
+impl Display for KnownRing {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self.properties {
+            Some(properties) => properties.fmt(formatter),
+            None => formatter.write_str("ring"),
+        }
+    }
+}
+
 /// The dimensions of a matrix the program writes out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MatrixShape {
@@ -61,9 +82,7 @@ impl Display for MatrixShape {
 #[non_exhaustive]
 pub enum KnownValue {
     /// A ring the program writes out, `QQ[x, y]`.
-    Ring(RingValue),
-    /// What is known of a ring beyond which variables it has.
-    RingProperties(RingProperties),
+    Ring(KnownRing),
     /// An exact number.
     Number(ExactNumber),
     /// A truth value.
@@ -80,8 +99,7 @@ pub enum KnownValue {
 impl Display for KnownValue {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Ring(_) => formatter.write_str("ring"),
-            Self::RingProperties(properties) => properties.fmt(formatter),
+            Self::Ring(ring) => ring.fmt(formatter),
             Self::Number(number) => number.fmt(formatter),
             Self::Boolean(value) => value.fmt(formatter),
             Self::Matrix(shape) => shape.fmt(formatter),
@@ -95,4 +113,37 @@ impl Display for KnownValue {
             }
         }
     }
+}
+
+/// Declares, for each listed variant, the conversion of its payload into a
+/// [`KnownValue`] and the accessor reading that payload back.
+macro_rules! payloads {
+    ($($(#[$doc:meta])* $accessor:ident: $variant:ident($payload:ty)),* $(,)?) => {
+        $(impl From<$payload> for KnownValue {
+            fn from(value: $payload) -> Self {
+                Self::$variant(value)
+            }
+        })*
+
+        impl KnownValue {
+            $($(#[$doc])*
+            pub fn $accessor(&self) -> Option<&$payload> {
+                match self {
+                    Self::$variant(value) => Some(value),
+                    _ => None,
+                }
+            })*
+        }
+    };
+}
+
+payloads! {
+    /// The ring, when the value is one.
+    ring: Ring(KnownRing),
+    /// The exact number, when the value is one.
+    number: Number(ExactNumber),
+    /// The truth value, when the value is one.
+    boolean: Boolean(bool),
+    /// The dimensions, when the value is a matrix.
+    matrix: Matrix(MatrixShape),
 }

@@ -90,8 +90,10 @@ impl<'ast, K: TypeKnowledge + ?Sized> Visit<'ast> for InlineValueCollector<'ast,
             let ring_values = self.session.ring_values(0);
             let shown = match ring_values.selected(expression) {
                 Some(Ok(selected)) => Some(format!("= {}", selected.variable)),
-                _ => ring_values
-                    .constant(expression)
+                _ => self
+                    .session
+                    .evaluator()
+                    .value(expression)
                     .filter(|_| Self::is_computation(expression))
                     .map(|value| format!("= {value}"))
                     .or_else(|| {

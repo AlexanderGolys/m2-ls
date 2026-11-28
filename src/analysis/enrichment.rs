@@ -151,9 +151,19 @@ impl Analysis {
             self.enrich_alias_identity(symbol, value, source, &knowledge);
         }
 
-        if let Some(ring) = assigned_symbol {
-            if RingSemantics::may_be_ring(&inferred_type, &knowledge) {
-                self.collect_ring_generator_bindings(ring, value, scope_idx, source, &knowledge);
+        if let Some(symbol) = assigned_symbol {
+            // Generators rebound to a quotient are registered at the ring's
+            // own target range, so its state is resolved before they take
+            // that key.
+            let assigned = source
+                .range_for_syntax(symbol)
+                .and_then(|range| self.binding_state_assigned_at(range));
+            let may_be_ring = RingSemantics::may_be_ring(&inferred_type, &knowledge);
+            if may_be_ring {
+                self.collect_ring_generator_bindings(symbol, value, scope_idx, source, &knowledge);
+            }
+            if let Some(assigned) = assigned {
+                self.retain_known_value(assigned, value, may_be_ring, source, &knowledge);
             }
         }
 
