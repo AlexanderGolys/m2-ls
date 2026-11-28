@@ -52,6 +52,8 @@ impl<'ast> InstalledFunction<'ast> {
         Some(match value {
             Expr::Function(lambda) => Self::Lambda(lambda),
             Expr::Option(annotated) => return Self::of(&annotated.value),
+            // `f A := f B := x -> …` installs on `A` what it assigns for `B`.
+            Expr::Assign(chained) => return Self::of(chained.parts().value),
             Expr::Binary(declaration) => match Self::option_declaring_handler(declaration) {
                 Some(handler) => Self::OptionDeclaring {
                     declaration,
@@ -320,18 +322,21 @@ impl Operator {
 }
 
 impl Analysis {
-    /// The domain of the installation whose arguments `lambda` receives.
-    pub(super) fn argument_lambda_domain(
+    /// The domains of the installations whose arguments `lambda` receives:
+    /// several when chained installations share it.
+    pub(super) fn argument_lambda_domains(
         &self,
         lambda: &ExprFunction,
         source: &(impl SourceNavigation + ?Sized),
-    ) -> Option<&Vec<ObjectName>> {
-        Some(
-            &self
-                .installation_receiving_arguments(lambda, source)?
-                .method
-                .domain,
-        )
+    ) -> &[Vec<ObjectName>] {
+        source
+            .range_for_syntax(lambda)
+            .and_then(|range| {
+                self.registry
+                    .argument_lambda_domains
+                    .get(&source_range_key(range))
+            })
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The installation whose method arguments `lambda` receives.
@@ -733,9 +738,15 @@ impl Analysis {
             installed.and_then(|installed| installation.options.argument_lambda(installed));
         installation.argument_lambda_dispatch = argument_lambda.map(LambdaSyntax::dispatch);
         if let Some(range) = argument_lambda.and_then(|lambda| source.range_for_syntax(lambda)) {
+            let lambda = source_range_key(range);
             self.registry
                 .installations_by_argument_lambda
-                .insert(source_range_key(range), installation.id);
+                .insert(lambda, installation.id);
+            self.registry
+                .argument_lambda_domains
+                .entry(lambda)
+                .or_default()
+                .push(installation.method.domain.clone());
         }
 
         for (range, role) in method_type_spans {

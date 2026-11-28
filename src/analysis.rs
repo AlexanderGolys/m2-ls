@@ -718,6 +718,12 @@ struct SemanticRegistry {
     /// Installations by the lambda receiving their arguments,
     /// whose parameters take the installation's domain types.
     installations_by_argument_lambda: HashMap<SourceRangeKey, MethodInstallationId>,
+    /// Every domain installed on each argument lambda: one, or several when
+    /// chained installations share it, as `f ZZ := f QQ := x -> …`.
+    argument_lambda_domains: HashMap<SourceRangeKey, Vec<Vec<ObjectName>>>,
+    /// Names written other than by `=` and `:=`: by a compound assignment
+    /// `x += …`, or named in the target of `<-`.
+    rewritten_names: HashSet<ObjectName>,
     /// Source-ordered assignments used by later editor features.
     assignment_facts: Vec<AssignmentFact>,
     /// Roles collected before final token classification.
@@ -932,9 +938,10 @@ impl Analysis {
     /// Whether the program assigns `binding` exactly once. An assignment in
     /// a function or branch within its scope is recorded as a binding of
     /// that scope, and counts as well: `x = 1` followed by `if c then x = 2`
-    /// assigns `x` twice.
+    /// assigns `x` twice. So does any `x += 1` or `x <- v` of that name.
     fn is_assigned_once(&self, binding: &BindingInfo) -> bool {
         binding.states.len() == 1
+            && !self.registry.rewritten_names.contains(&binding.name)
             && self
                 .registry
                 .bindings_by_name
@@ -1297,6 +1304,7 @@ impl Analysis {
             "analysis.inference",
             serde_json::json!({"source_bytes": source.text().len()}),
         );
+        analysis.collect_rewritten_names(syntax);
         analysis.enrich_types(&source, knowledge);
         analysis.retain_object_classes(knowledge);
         drop(inference_timing);

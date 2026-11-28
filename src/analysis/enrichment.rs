@@ -34,38 +34,44 @@ impl Analysis {
         });
     }
 
-    /// Types a lambda's parameters by the domain of the installation
-    /// receiving its arguments.
+    /// Types a lambda's parameters by the domains of the installations
+    /// receiving its arguments: a parameter of a lambda that chained
+    /// installations share may have the class any of them gives it.
     fn enrich_lambda(&mut self, lambda: &ExprFunction, source: &(impl SourceNavigation + ?Sized)) {
-        let mut parameter_types = self.argument_lambda_domain(lambda, source).cloned();
-        if self
+        let parameters = lambda.bound_symbols();
+        // `new` passes the requested type object, not an instance of it.
+        let receives_type = self
             .installation_receiving_arguments(lambda, source)
             .is_some_and(|installation| {
                 installation.method.head.name().name()
                     == <m2_syn::Token![new] as m2_syn::Token>::SPELLING
-            })
-        {
-            if let Some(class_parameter) =
-                parameter_types.as_mut().and_then(|types| types.first_mut())
-            {
-                // `new` passes the requested type object, not an instance of it.
-                *class_parameter = TypeRole::Type.object_name();
-            }
-        }
-        let parameters = lambda.bound_symbols();
-        let typed_parameters = parameter_types
-            .as_deref()
-            .filter(|types| types.len() == parameters.len());
+            });
+        let domains = self.argument_lambda_domains(lambda, source);
+        let parameter_types = (!domains.is_empty()
+            && domains
+                .iter()
+                .all(|domain| domain.len() == parameters.len()))
+        .then(|| {
+            (0..parameters.len())
+                .map(|index| {
+                    if receives_type && index == 0 {
+                        return InferredType::upward_from_id(TypeRole::Type.object_name());
+                    }
+                    domains
+                        .iter()
+                        .map(|domain| InferredType::upward_from_id(domain[index].clone()))
+                        .reduce(|types, class| types | class)
+                        .expect("a lambda with domains has one")
+                })
+                .collect::<Vec<_>>()
+        });
         for (index, parameter) in parameters.into_iter().enumerate() {
             self.enrich_symbol(
                 parameter,
                 source,
                 BindingEnrichment {
                     presentation_kind: SymbolKind::VARIABLE,
-                    inferred_type: typed_parameters
-                        .and_then(|types| types.get(index))
-                        .cloned()
-                        .map(InferredType::upward_from_id),
+                    inferred_type: parameter_types.as_ref().map(|types| types[index].clone()),
                     object_id: None,
                     indexed_element_type: None,
                     parent_type: None,

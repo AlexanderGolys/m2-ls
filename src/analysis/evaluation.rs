@@ -14,20 +14,25 @@
 //! - an operation, computed by the [`Rules`] registered for it from the
 //!   [`Knowledge`] of its arguments: `2^10`, `gcd(12, 18)`, `not true`.
 //!
-//! A name is followed only when the program assigns it exactly once, in a
-//! scope enclosing the use, which makes its value independent of control
-//! flow.
+//! A name is followed only when the program assigns it exactly once, before
+//! the use and in a scope enclosing it, which makes its value independent of
+//! control flow.
 
-use m2_syn::nodes::{BinaryOperator, Expr, ExprBinary, Literal, Symbol};
+use std::collections::HashSet;
+
+use m2_syn::nodes::{BinaryOperator, Expr, ExprAssign, ExprBinary, Literal, Symbol};
+use m2_syn::visit::{self, Visit};
 use tower_lsp::lsp_types::Position;
 
 use super::inference::session::InferenceSession;
 use super::known_value::{ExactNumber, KnownRing, KnownValue};
 use super::typechecker::TypeChecker;
 use super::{Analysis, BindingStateId, BindingView, InfixSyntax};
+use crate::meta::BindingRole;
+use crate::node_metadata::SyntaxSnapshot;
 use crate::object_registry::{ObjectKnowledge, ObjectName};
 use crate::source::{SourceNavigation, SyntaxSource};
-use crate::syntax::ExpressionSyntax;
+use crate::syntax::{AssignmentSyntax, AssignmentTarget, ExpressionSyntax};
 use crate::typesystem::{InferredType, PositionedTypeKnowledge, Type, TypeKnowledge};
 
 mod arithmetic;
@@ -50,8 +55,8 @@ struct ReadBinding<'analysis> {
     /// The binding with the state visible at the use.
     view: BindingView<'analysis>,
     /// Whether every use reads that one state: the program assigns the name
-    /// exactly once, in a scope enclosing the use, so neither a branch not
-    /// taken nor a second assignment can leave it anything else.
+    /// exactly once, before the use and in a scope enclosing it, so neither
+    /// a branch not taken nor another assignment can leave it anything else.
     is_settled: bool,
 }
 
@@ -165,8 +170,15 @@ where
         let checker = self.session.checker();
         let scope = checker.find_scope_at(position).unwrap_or(0);
         let view = checker.get_binding_from_scope(symbol.text(), scope, position)?;
+        // A parameter is given its value before anything reads it; any
+        // other name has one only past the expression supplying it.
+        let is_assigned_before = match view.state.value_range {
+            Some(value) => value.end <= position,
+            None => view.binding.role == BindingRole::Parameter,
+        };
         Some(ReadBinding {
-            is_settled: checker.is_assigned_once(view.binding)
+            is_settled: is_assigned_before
+                && checker.is_assigned_once(view.binding)
                 && checker.scope_lies_within(scope, view.state.scope_idx),
             view,
         })
@@ -302,6 +314,57 @@ impl Analysis {
         });
         if let Some(state) = self.binding_state_mut(assigned) {
             state.known_value = known;
+        }
+    }
+}
+
+/// Collects the names written other than by `=` and `:=`.
+struct RewrittenNames<'names> {
+    /// The names found.
+    names: &'names mut HashSet<ObjectName>,
+}
+
+impl<'ast> Visit<'ast> for RewrittenNames<'_> {
+    fn visit_expr_assign(&mut self, assignment: &'ast ExprAssign) {
+        match assignment.parts().target {
+            AssignmentTarget::Augmented(target) => {
+                self.names.extend(target.symbol_name().map(ObjectName::new));
+            }
+            // `x <- v` assigns to the symbol `x` evaluates to, which is `x`
+            // itself while nothing is assigned to it.
+            AssignmentTarget::Evaluated(target) => {
+                let mut symbols = Symbols::default();
+                symbols.visit_expr(target);
+                self.names.extend(symbols.0);
+            }
+            _ => {}
+        }
+        visit::visit_expr_assign(self, assignment);
+    }
+}
+
+/// The names of the symbols of an expression.
+#[derive(Default)]
+struct Symbols(Vec<ObjectName>);
+
+impl<'ast> Visit<'ast> for Symbols {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        self.0.extend(expression.symbol_name().map(ObjectName::new));
+        visit::visit_expr(self, expression);
+    }
+}
+
+impl Analysis {
+    /// Records the names of `syntax` that a compound assignment or `<-`
+    /// writes, which no binding state shows.
+    pub(super) fn collect_rewritten_names(&mut self, syntax: &SyntaxSnapshot) {
+        let mut rewritten = RewrittenNames {
+            names: &mut self.registry.rewritten_names,
+        };
+        for cell in syntax.cells() {
+            if let Some(cell) = cell.syntax() {
+                rewritten.visit_cell(cell);
+            }
         }
     }
 }

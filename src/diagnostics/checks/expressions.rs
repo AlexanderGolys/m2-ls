@@ -1884,6 +1884,14 @@ mod tests {
             ("if f x then 1\n", "an unknown call has no value"),
             ("n = 4\nn = 5\nif n > 3 then 1\n", "a name assigned twice"),
             (
+                "f = () -> (j := 0; while j < 3 do (j += 1))\n",
+                "a name a compound assignment advances",
+            ),
+            (
+                "f = () -> if n > 3 then 1\nn = 4\n",
+                "a name read before its assignment",
+            ),
+            (
                 "n = 4\nif c then n = 5\nif n > 3 then 1\n",
                 "a name a branch assigns again",
             ),
@@ -1979,6 +1987,10 @@ mod tests {
                  e = expression new Foo\nif instance(e, Expression) then 1\n"
                     .to_string(),
                 "an installation declaring another codomain",
+            ),
+            (
+                "g = method()\ng ZZ := g String := x -> if instance(x, ZZ) then 1\n".to_string(),
+                "a lambda chained installations share",
             ),
         ] {
             assert_eq!(decided(&text), [] as [bool; 0], "{why}: {text:?}");
