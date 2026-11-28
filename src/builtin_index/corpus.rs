@@ -129,17 +129,15 @@ pub struct RawMethod {
 }
 
 /// Wire representation of one callable option specification.
-#[forall(#[serde(default)])]
 #[derive(Debug, Deserialize)]
 pub struct RawOptionSpec {
     /// The option's name.
-    #[tmsbi(skip)]
     pub key: String,
     /// The values the documentation lists for the option.
-    #[serde(rename = "possibleValues")]
+    #[serde(default, rename = "possibleValues")]
     pub possible_values: Vec<String>,
     /// The types the documentation accepts for the option's value.
-    #[serde(rename = "acceptedTypes")]
+    #[serde(default, rename = "acceptedTypes")]
     pub accepted_types: Vec<String>,
 }
 
