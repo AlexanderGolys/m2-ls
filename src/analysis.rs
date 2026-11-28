@@ -929,6 +929,26 @@ impl Analysis {
         self.registry.bindings.get(binding_id.0 as usize)
     }
 
+    /// Whether the program assigns `binding` exactly once. An assignment in
+    /// a function or branch within its scope is recorded as a binding of
+    /// that scope, and counts as well: `x = 1` followed by `if c then x = 2`
+    /// assigns `x` twice.
+    fn is_assigned_once(&self, binding: &BindingInfo) -> bool {
+        binding.states.len() == 1
+            && self
+                .registry
+                .bindings_by_name
+                .get(&binding.name)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| self.binding(*id))
+                .all(|other| {
+                    other.binding_id == binding.binding_id
+                        || !other.introduced_by_assignment
+                        || !self.scope_lies_within(other.scope_idx, binding.scope_idx)
+                })
+    }
+
     /// The binding state the assignment target at `target` wrote.
     fn binding_state_assigned_at(&self, target: TextRange) -> Option<BindingStateId> {
         self.registry

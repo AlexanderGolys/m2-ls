@@ -24,15 +24,17 @@ use tower_lsp::lsp_types::Position;
 use super::inference::session::InferenceSession;
 use super::known_value::{ExactNumber, KnownRing, KnownValue};
 use super::typechecker::TypeChecker;
-use super::{Analysis, BindingStateId, InfixSyntax};
+use super::{Analysis, BindingStateId, BindingView, InfixSyntax};
+use crate::object_registry::{ObjectKnowledge, ObjectName};
 use crate::source::{SourceNavigation, SyntaxSource};
 use crate::syntax::ExpressionSyntax;
-use crate::typesystem::{PositionedTypeKnowledge, TypeKnowledge};
+use crate::typesystem::{InferredType, PositionedTypeKnowledge, Type, TypeKnowledge};
 
 mod arithmetic;
 mod knowledge;
 mod logic;
 mod rules;
+mod types;
 
 pub use knowledge::Knowledge;
 pub use rules::{OperationName, Rules};
@@ -42,6 +44,16 @@ const TRUE: &str = "true";
 
 /// The spelling of the truth value `false`.
 const FALSE: &str = "false";
+
+/// A binding as one use of its name reads it.
+struct ReadBinding<'analysis> {
+    /// The binding with the state visible at the use.
+    view: BindingView<'analysis>,
+    /// Whether every use reads that one state: the program assigns the name
+    /// exactly once, in a scope enclosing the use, so neither a branch not
+    /// taken nor a second assignment can leave it anything else.
+    is_settled: bool,
+}
 
 /// Evaluates the expressions of one syntax revision, sharing the inference
 /// and the values of the session it is made by.
@@ -60,14 +72,53 @@ where
         Self { session }
     }
 
-    /// Everything known of `expression`: its type and its value.
+    /// Everything known of `expression`: its type, its value, and the type
+    /// it names.
     pub fn knowledge(&self, expression: &'ast Expr) -> Knowledge {
         Knowledge {
-            inferred_type: self
-                .session
-                .infer(expression, self.session.scope_at(expression)),
+            inferred_type: self.certain_type(expression),
+            denoted_type: self.denoted_type(expression),
             value: self.value(expression),
         }
+    }
+
+    /// The classes the value of `expression` certainly has one of. A name
+    /// the program does not settle on one assignment may hold anything.
+    fn certain_type(&self, expression: &'ast Expr) -> InferredType {
+        let unsettled = || {
+            let Expr::Symbol(symbol) = expression.unparenthesized()? else {
+                return None;
+            };
+            Some(!self.binding(symbol)?.is_settled)
+        };
+        if unsettled().unwrap_or(false) {
+            return InferredType::unknown();
+        }
+        let inferred = self
+            .session
+            .infer(expression, self.session.scope_at(expression));
+        let Some(position) = self.session.source().position_for_syntax(expression) else {
+            return inferred;
+        };
+        let checker = self.session.checker();
+        let knowledge = checker.knowledge_at(position);
+        inferred.resolved_by(|class| checker.resolve_type_at(class, position, &knowledge))
+    }
+
+    /// The type `expression` is, when it is a name of one: a library type no
+    /// binding of the program hides, or a name the program binds to a type.
+    fn denoted_type(&self, expression: &'ast Expr) -> Option<Type> {
+        let Expr::Symbol(symbol) = expression.unparenthesized()? else {
+            return None;
+        };
+        let checker = self.session.checker();
+        let knowledge = checker.knowledge_at(self.position(symbol)?);
+        let name = ObjectName::new(symbol.text());
+        let identity = match self.binding(symbol) {
+            Some(binding) => binding.view.state.source_type.clone()?,
+            None => knowledge.resolve_type_id(&name)?,
+        };
+        Type::from_id(name, identity, &checker.object_relations(&knowledge))
     }
 
     /// The value `expression` certainly evaluates to, when the program
@@ -108,24 +159,32 @@ where
         self.session.source().position_for_syntax(syntax)
     }
 
+    /// The binding `symbol` reads, with the scope it is read from.
+    fn binding(&self, symbol: &Symbol) -> Option<ReadBinding<'request>> {
+        let position = self.position(symbol)?;
+        let checker = self.session.checker();
+        let scope = checker.find_scope_at(position).unwrap_or(0);
+        let view = checker.get_binding_from_scope(symbol.text(), scope, position)?;
+        Some(ReadBinding {
+            is_settled: checker.is_assigned_once(view.binding)
+                && checker.scope_lies_within(scope, view.state.scope_idx),
+            view,
+        })
+    }
+
     /// The value of a name: a truth value or a ring of numbers when the
     /// program leaves the name alone, otherwise what its single assignment
     /// recorded.
     fn named(&self, symbol: &'ast Symbol) -> Option<KnownValue> {
-        let position = self.position(symbol)?;
-        let checker = self.session.checker();
-        let scope = checker.find_scope_at(position).unwrap_or(0);
-        let Some(binding) = checker.get_binding_from_scope(symbol.text(), scope, position) else {
+        let Some(binding) = self.binding(symbol) else {
             return match symbol.text() {
                 TRUE => Some(true.into()),
                 FALSE => Some(false.into()),
                 name => Self::number_ring(name).map(Into::into),
             };
         };
-        (binding.binding.states.len() == 1
-            && !binding.state.is_ring_generator
-            && checker.scope_lies_within(scope, binding.state.scope_idx))
-        .then(|| binding.state.known_value.clone())?
+        (binding.is_settled && !binding.view.state.is_ring_generator)
+            .then(|| binding.view.state.known_value.clone())?
     }
 
     /// The name of the library function `head` calls: a name no binding of

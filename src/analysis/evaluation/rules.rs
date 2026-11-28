@@ -58,6 +58,7 @@ impl Rules {
             rules.arithmetic();
             rules.logic();
             rules.rings();
+            rules.types();
             rules
         });
         &RULES

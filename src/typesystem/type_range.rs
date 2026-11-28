@@ -286,6 +286,45 @@ impl TypeRange {
         result
     }
 
+    /// Whether every value of this range is an instance of `bound`.
+    ///
+    /// `Proven` when each exact class and each family lies within `bound`,
+    /// as `ZZ | ↑Holder` within `Thing`. `Disproven` when none can: an exact
+    /// class outside `bound`, and a family unrelated to it, which single
+    /// inheritance makes disjoint from it, as `↑List` and `HashTable`.
+    /// `Unknown` otherwise, as `↑Expression` and its subclass `Holder`, for
+    /// an empty range, which has no values, and whenever a class involved
+    /// has no resolved ancestry to compare.
+    pub fn containment(&self, bound: &Type) -> SubtypeEvidence {
+        let mut classes = self.exact.iter().chain(&self.generators).peekable();
+        if classes.peek().is_none()
+            || bound.identity.is_none()
+            || classes.any(|class| class.identity.is_none())
+        {
+            return SubtypeEvidence::Unknown;
+        }
+        let within = |class: &Type| bound <= class;
+        if self.exact.iter().chain(&self.generators).all(within) {
+            SubtypeEvidence::Proven
+        } else if !self.exact.iter().any(within)
+            && self
+                .generators
+                .iter()
+                .all(|family| family.partial_cmp(bound).is_none())
+        {
+            SubtypeEvidence::Disproven
+        } else {
+            SubtypeEvidence::Unknown
+        }
+    }
+
+    /// Whether the value certainly has exactly the class named `class`.
+    pub fn is_exactly(&self, class: &str) -> bool {
+        self.generators.is_empty()
+            && self.exact.len() == 1
+            && self.exact.iter().all(|point| point.name().name() == class)
+    }
+
     /// Constructs a canonical type range from exact points and subtype-family generators.
     fn new(
         exact: impl IntoIterator<Item = Type>,

@@ -1869,6 +1869,7 @@ mod tests {
             "if numgens(QQ[x, y]) == 2 then 1\n",
             "if f x and 1 > 2 then 1\n",
             "n = 4\nf = () -> if n > 3 then 1\n",
+            "f = () -> (n := 4; g := () -> (n := 5; n); if n > 3 then 1)\n",
         ] {
             assert_eq!(codes(text), [catalog::CONSTANT_CONDITION.code], "{text:?}");
         }
@@ -1879,6 +1880,14 @@ mod tests {
             ),
             ("if f x then 1\n", "an unknown call has no value"),
             ("n = 4\nn = 5\nif n > 3 then 1\n", "a name assigned twice"),
+            (
+                "n = 4\nif c then n = 5\nif n > 3 then 1\n",
+                "a name a branch assigns again",
+            ),
+            (
+                "n = 4\nf = () -> (n = 5)\nif n > 3 then 1\n",
+                "a name a function assigns again",
+            ),
             (
                 "if c then n = 4\nif n > 3 then 1\n",
                 "a name a branch assigns",
@@ -1893,6 +1902,77 @@ mod tests {
             ),
         ] {
             assert_eq!(codes(text), [], "{why}: {text:?}");
+        }
+    }
+
+    /// A type decides `instance` where the value is unknown: a class within
+    /// the tested one makes it true, a class that cannot meet it false, and
+    /// anything between, or a name the program does not settle, stays open.
+    #[test]
+    fn types_decide_instance_tests() {
+        let builtins = ObjectRegistry::load(crate::catalog::test_corpus());
+        let decided = |text: &str| {
+            DocumentSnapshot::from_text(text.to_string(), &builtins)
+                .expect("fixture should parse")
+                .diagnostics()
+                .iter()
+                .filter(|reported| reported.rule.code == catalog::CONSTANT_CONDITION.code)
+                .map(|reported| reported.finding.message.contains("always `true`"))
+                .collect::<Vec<_>>()
+        };
+        let method = "g = method()\n";
+        let user_type = "T = new Type of HashTable\nt = new T\n";
+        for (text, value) in [
+            (
+                "f = method()\nf Thing := x -> (\n    e := expression x;\n    \
+                 if instance(e, Expression) then 1 else 2\n    )\n"
+                    .to_string(),
+                true,
+            ),
+            (
+                format!("{method}g ZZ := n -> if instance(n, Number) then 1\n"),
+                true,
+            ),
+            (
+                format!("{method}g ZZ := n -> if instance(n, String) then 1\n"),
+                false,
+            ),
+            ("if instance(3, QQ) then 1\n".to_string(), false),
+            ("if instance({1}, VisibleList) then 1\n".to_string(), true),
+            (format!("{user_type}if instance(t, T) then 1\n"), true),
+            (
+                format!("{user_type}if instance(t, HashTable) then 1\n"),
+                true,
+            ),
+            (format!("{user_type}if instance(t, List) then 1\n"), false),
+        ] {
+            assert_eq!(decided(&text), [value], "{text:?}");
+        }
+        for (text, why) in [
+            (
+                "f = x -> if instance(x, ZZ) then 1\n".to_string(),
+                "an untyped parameter",
+            ),
+            (
+                format!("{method}g Number := n -> if instance(n, ZZ) then 1\n"),
+                "a class above the tested one",
+            ),
+            (
+                "x = 1\nif c then x = \"a\"\nif instance(x, ZZ) then 1\n".to_string(),
+                "a name assigned twice",
+            ),
+            (
+                "h = x -> (Expression := 3; e := expression x; \
+                 if instance(e, Expression) then 1)\n"
+                    .to_string(),
+                "a type name rebound locally",
+            ),
+            (
+                "instance = (a, b) -> false\nif instance(3, ZZ) then 1\n".to_string(),
+                "a redefined `instance`",
+            ),
+        ] {
+            assert_eq!(decided(&text), [] as [bool; 0], "{why}: {text:?}");
         }
     }
 
