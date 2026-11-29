@@ -58,7 +58,7 @@ use crate::string_literal::{LiteralSource, StringDelimiter};
 use crate::syntax::{Applications, BindingReferences, ExpressionSyntax};
 use crate::util::TextRangeExt;
 
-pub use hypertext::DocumentOption;
+pub use hypertext::{DocumentOption, SimpleDocTranslation};
 use hypertext::{HypertextMarkdown, SemanticMarkup, TexStrings};
 pub use simple_doc::SimpleDocKeyword;
 

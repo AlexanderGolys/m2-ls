@@ -483,6 +483,19 @@ impl<'ast> Visit<'ast> for Applications<'ast> {
     }
 }
 
+/// The string literals within visited syntax, quoted and raw, in preorder.
+#[derive(Debug, Default)]
+pub struct StringLiterals<'ast>(pub Vec<&'ast Expr>);
+
+impl<'ast> Visit<'ast> for StringLiterals<'ast> {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if let Expr::Literal(Literal::String(_) | Literal::RawString(_)) = expression {
+            self.0.push(expression);
+        }
+        visit::visit_expr(self, expression);
+    }
+}
+
 /// The symbols within visited syntax that read a binding, in preorder: every
 /// symbol except a member key, the `key` of `x.key`, which names itself, and a
 /// quoted name, which denotes the `Symbol` object whatever the name is bound to.

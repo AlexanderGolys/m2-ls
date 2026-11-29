@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use m2_syn::nodes::{Expr, Literal};
-use m2_syn::visit::{self, Visit};
+use m2_syn::visit::Visit;
 use tower_lsp::lsp_types::Range as TextRange;
 use tower_lsp::lsp_types::*;
 
@@ -19,10 +19,11 @@ use crate::diagnostics::suppression::{DiagnosticSuppressions, SuppressionScope};
 use crate::diagnostics::{catalog, DiagnosticCode, DiagnosticRule, FindingFix};
 use crate::document::{DocumentSnapshot, FileProperties};
 use crate::node_metadata::{CallParentheses, ParsedCell};
+use crate::package_documentation::SimpleDocTranslation;
 use crate::settings::FormattingSettings;
 use crate::source::{SourceNavigation, SyntaxSource};
-use crate::string_literal::LiteralSource;
-use crate::syntax::CursorSyntax;
+use crate::string_literal::{LiteralSource, StringDelimiter};
+use crate::syntax::{CursorSyntax, StringLiterals};
 use crate::util::TextRangeExt;
 use crate::workspace_index::{WorkspaceDefinitionKnowledge, WorkspaceIndex};
 
@@ -611,6 +612,38 @@ impl<'a> CodeActionContext<'a, '_> {
         .collect()
     }
 
+    /// Refactor: rewrite the `document {…}` page around the cursor as the
+    /// SimpleDoc `doc ///…///` building the same page, its comments kept.
+    fn simple_doc_page(&self) -> Option<CodeAction> {
+        let comments = self
+            .document
+            .syntax()
+            .cells()
+            .iter()
+            .flat_map(|cell| cell.trivia())
+            .filter_map(|comment| self.document.syntax_bytes(comment))
+            .collect::<Vec<_>>();
+        let (call, page) = self
+            .enclosing
+            .iter()
+            .find_map(|expression| match expression {
+                Expr::Binary(call) => Some((
+                    call,
+                    SimpleDocTranslation::of(call, self.document, comments.iter().cloned())?,
+                )),
+                _ => None,
+            })?;
+        Some(
+            CodeActionSpec {
+                title: "Convert to SimpleDoc `doc`".into(),
+                kind: CodeActionKind::REFACTOR_REWRITE,
+                is_preferred: None,
+                diagnostics: None,
+            }
+            .build(self.uri, self.document.range_for_syntax(call)?, page),
+        )
+    }
+
     /// Refactor: rewrite a heavily-escaped string literal as a raw
     /// `///…///` string when the value survives verbatim.
     fn raw_string(&self) -> Option<CodeAction> {
@@ -668,6 +701,7 @@ pub fn available_code_actions(
         .into_iter()
         .chain(context.documentation_placeholders())
         .chain(context.raw_string())
+        .chain(context.simple_doc_page())
         .chain(context.rewrites())
         .chain(inlining.function_actions())
         .chain(primary_code_action(&context))
@@ -721,19 +755,6 @@ fn redundant_parentheses_action(
         }),
         ..CodeAction::default()
     })
-}
-
-/// The string literals of visited syntax.
-#[derive(Default)]
-struct StringLiterals<'ast>(Vec<&'ast Expr>);
-
-impl<'ast> Visit<'ast> for StringLiterals<'ast> {
-    fn visit_expr(&mut self, expression: &'ast Expr) {
-        if let Expr::Literal(Literal::String(_)) = expression {
-            self.0.push(expression);
-        }
-        visit::visit_expr(self, expression);
-    }
 }
 
 /// Collect the fixes and rewrites throughout the document. Prefer smaller
@@ -793,6 +814,9 @@ fn fix_all_action(
             literals
                 .0
                 .into_iter()
+                .filter(|literal| {
+                    StringDelimiter::of_expression(literal) == Some(StringDelimiter::Quote)
+                })
                 .filter_map(|literal| raw_string_edit(document, uri, literal))
                 .chain(
                     sites

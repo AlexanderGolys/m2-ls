@@ -19,9 +19,13 @@ that also sets its boundary.
   files below the editor's workspace roots nearest to the files you open (up
   to `workspace.indexFileLimit`), alongside explicit dependencies and
   initialization files. A definition in an unrelated file does not enter your
-  environment. Package fragments inherit earlier loader bindings; ordinary
-  fragments need explicit dependencies. Computed imports and contradictory
-  package contexts may leave a value unresolved.
+  environment. Package fragments inherit earlier loader bindings and the
+  packages their loaders import before the `load`, so a documentation file
+  loaded after `beginDocumentation()` knows `TO`, `UL` and the rest of `Text`;
+  ordinary fragments need explicit dependencies. The sources of an installed
+  package, such as Macaulay2's own `Macaulay2Doc`, are analyzed without their
+  package's environment. Computed imports and contradictory package contexts
+  may leave a value unresolved.
 - **Incomplete syntax reduces context.** While a construct is half typed, some
   semantic features may temporarily disappear and return when its shape is
   recognizable again.

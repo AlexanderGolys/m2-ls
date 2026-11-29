@@ -37,6 +37,10 @@ use crate::source_package::CodeFragment;
 use crate::string_literal::StringDelimiter;
 use crate::syntax::{Applications, ExpressionSyntax};
 
+mod translation;
+
+pub use translation::SimpleDocTranslation;
+
 /// The options `document` accepts in its list (`documentOptions` in Core's
 /// `document.m2`). The description has no option: it is every element of the
 /// list that is not an option.
@@ -211,6 +215,9 @@ enum MarkupFunction {
     PRE,
     /// An executable documentation example.
     EXAMPLE,
+    /// One way to use the documented function: its usage, inputs, outputs,
+    /// and consequences under a heading, then a description.
+    SYNOPSIS,
     /// A line break.
     BR,
     /// A horizontal separator.
@@ -312,10 +319,25 @@ impl MarkupFunction {
             }
             PRE => MarkupRendering::Preformatted,
             EXAMPLE | ExampleItem => MarkupRendering::Example,
+            SYNOPSIS => MarkupRendering::Block,
             BR => MarkupRendering::LineBreak,
             HR => MarkupRendering::Rule,
             COMMENT | IMG => MarkupRendering::Hidden,
         }
+    }
+
+    /// Whether the markup stands as a paragraph of its own rather than
+    /// inside one: blocks, lists, headings, preformatted text, examples, rules.
+    fn is_block(self) -> bool {
+        matches!(
+            self.rendering(),
+            MarkupRendering::Block
+                | MarkupRendering::List
+                | MarkupRendering::Heading
+                | MarkupRendering::Preformatted
+                | MarkupRendering::Example
+                | MarkupRendering::Rule
+        )
     }
 }
 
@@ -397,6 +419,20 @@ impl HypertextMarkdown {
             argument.contained_expressions()
         } else {
             vec![argument]
+        }
+    }
+
+    /// The string `s` an `EXAMPLE` argument `lines s` splits into one input
+    /// per line.
+    fn lines_argument(argument: &Expr) -> Option<&Expr> {
+        match argument {
+            Expr::Binary(call)
+                if matches!(call.op, BinaryOperator::Space(_))
+                    && call.left.symbol_name() == Some(Macaulay2Conventions::LINES) =>
+            {
+                Some(&call.right)
+            }
+            _ => None,
         }
     }
 
@@ -950,15 +986,7 @@ impl<S: SourceNavigation + ?Sized> DocumentationCollector<'_, S> {
         code: &Code<'_, N>,
         source: &S,
     ) -> Vec<CodeFragment> {
-        let lines_argument = match argument {
-            Expr::Binary(call)
-                if matches!(call.op, BinaryOperator::Space(_))
-                    && call.left.symbol_name() == Some("lines") =>
-            {
-                Some(&*call.right)
-            }
-            _ => None,
-        };
+        let lines_argument = HypertextMarkdown::lines_argument(argument);
         let strings = if matches!(argument, Expr::List(_)) {
             argument.contained_expressions()
         } else {

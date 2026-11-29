@@ -31,13 +31,24 @@ impl Macaulay2Conventions {
     }
 
     /// Whether a string given as an `Inputs` or `Outputs` item names the
-    /// item rather than describing it, as Core's `isInputName` decides: only
-    /// letters, digits and primes, so `"x"` and `"f'"` name their items.
+    /// item rather than describing it, as Core's `isVariable` decides: a word
+    /// of letters, digits and primes, so `"x"` and `"f'"` name their items,
+    /// or text holding something bracketed by [`Self::ITEM_NAME_BRACKETS`],
+    /// so `"{v,w,...}"` and `"f(x)"` do too.
     pub fn is_item_name(text: &str) -> bool {
-        !text.is_empty()
+        let word = !text.is_empty()
             && text
                 .chars()
-                .all(|character| character.is_alphanumeric() || character == Self::ITEM_NAME_PRIME)
+                .all(|character| character.is_alphanumeric() || character == Self::ITEM_NAME_PRIME);
+        word || Self::ITEM_NAME_BRACKETS.iter().any(|(open, close)| {
+            text.lines().any(|line| {
+                line.find(open).is_some_and(|start| {
+                    line[start + open.len()..]
+                        .rfind(close)
+                        .is_some_and(|inside| inside > 0)
+                })
+            })
+        })
     }
 
     /// Runtime operator name used to dispatch application by juxtaposition.
@@ -147,6 +158,21 @@ impl Macaulay2Conventions {
     /// The character besides letters and digits that a string naming an
     /// `Inputs` or `Outputs` item may hold: `"f'"`.
     pub const ITEM_NAME_PRIME: char = '\'';
+
+    /// The brackets around nonempty text on one line that make an `Inputs`
+    /// or `Outputs` string an item name, as the second pattern of Core's
+    /// `isVariable` lists them: `"\"x\""`, `"(x)"`, `"[x]"`, `"{x}"`, `"<|x|>"`.
+    pub const ITEM_NAME_BRACKETS: [(&str, &str); 5] = [
+        ("\"", "\""),
+        ("(", ")"),
+        ("[", "]"),
+        ("{", "}"),
+        ("<|", "|>"),
+    ];
+
+    /// The function splitting a string into its lines, by which an `EXAMPLE`
+    /// takes one input per line: `EXAMPLE lines ///…///`.
+    pub const LINES: &str = "lines";
 
     /// The function after whose call a package's documentation starts: what
     /// follows it is skipped when the package loads without documentation.

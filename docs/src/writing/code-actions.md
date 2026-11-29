@@ -370,3 +370,65 @@ Load SimpleDoc in the package as usual, and move completed documentation to the
 package's documentation section when needed: executable documentation references
 may require their objects to have been defined first. These actions insert text
 without loading packages or rearranging declarations, and require no diagnostic.
+
+## Converting `document` pages to SimpleDoc { #simple-doc-conversion }
+
+Pages written in the older hypertext format, `document {…}`, can be rewritten
+as the SimpleDoc `doc ///…///` that builds the same page: put the cursor
+anywhere in the call and choose **Convert to SimpleDoc `doc`**.
+
+```m2,pane="Before"
+document {
+    Key => {twice, (twice, ZZ)},
+    Headline => "doubles",
+    Usage => "twice n",
+    Inputs => {"n" => ZZ, Limit => ZZ => {"a bound"}},
+    Outputs => {"r" => ZZ => {"its double"}},
+    "Doubles ", TT "n", ", see ", TO same, ".", -- keep this
+    EXAMPLE {"twice 3"},
+    SeeAlso => {same}
+    }
+```
+
+```m2,pane="After"
+doc ///
+  Key
+    twice
+    (twice, ZZ)
+  Headline
+    doubles
+  Usage
+    twice n
+  Inputs
+    n:ZZ
+    Limit => ZZ
+      a bound
+  Outputs
+    r:ZZ
+      its double
+  Description
+    Text
+      Doubles @TT "n"@, see @TO same@.
+      -- keep this
+    Example
+      twice 3
+  SeeAlso
+    same
+///
+```
+
+Sections keep the order of the list, and the description stands where its
+first element did. Strings become text and every other piece of hypertext
+becomes an `@…@` expression; `PARA` starts a paragraph, and block markup such
+as `UL` gets a paragraph of its own. Prose keeps the source's line breaks
+wherever whitespace allows one. Each `SYNOPSIS` becomes a `Synopsis` section,
+and `Subnodes` entries become their keys, with strings as `:headings`.
+Comments are kept as SimpleDoc comment lines after the code they followed, and
+a raw string inside code is re-spelled as a quoted string, so it cannot close
+the new `///`.
+
+The action is offered only when SimpleDoc can say everything the list does. It
+is not offered for a page with a `BaseFunction` outside a `SYNOPSIS`, a headline
+or usage that is not a string literal, a `Key`, `SeeAlso` or `Subnodes` list
+computed by a function such as `apply`, an item name holding `:` or `=>`, or text
+that contains `///` or starts a line with `--`.

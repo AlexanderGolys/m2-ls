@@ -119,7 +119,7 @@ pub enum SimpleDocKeyword {
 /// The places a SimpleDoc section may appear, each accepting its own
 /// keywords.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SectionContext {
+pub(super) enum SectionContext {
     /// The top of the string, or inside a `Node`: the sections of a page.
     Page,
     /// Inside `Description`.
@@ -132,7 +132,7 @@ enum SectionContext {
 
 impl SectionContext {
     /// Whether a section of this context may start with `keyword`.
-    fn accepts(self, keyword: SimpleDocKeyword) -> bool {
+    pub(super) fn accepts(self, keyword: SimpleDocKeyword) -> bool {
         use SimpleDocKeyword::*;
         match self {
             Self::Page => matches!(

@@ -22,7 +22,7 @@ use crate::macaulay2::Macaulay2Conventions;
 use crate::object_hierarchy::HierarchySnapshot;
 use crate::object_registry::{ObjectName, ObjectRegistry};
 use crate::package_documentation::{DocumentationKey, DocumentationTextTag, DocumentedSubject};
-use crate::package_index::SourceResolver;
+use crate::package_index::{PackageImport, SourceResolver};
 use crate::semantic_token::{
     local_symbol_semantic_token, M2SemanticToken, M2SemanticTokenModifier, M2SemanticTokenType,
 };
@@ -458,7 +458,40 @@ impl WorkspaceIndex {
                 effective_from,
             ));
         }
-        registry.with_source_context(records)
+        registry
+            .with_imports(&self.inherited_imports(file, &inherited))
+            .with_source_context(records)
+    }
+
+    /// The packages the loaders of a package fragment import before they load
+    /// it, visible from the fragment's first line: `load` runs the fragment
+    /// with the loader's dictionaries. So the `Text` hypertext (`TO`, `UL`, …)
+    /// that `beginDocumentation()` loads in `Macaulay2Doc.m2` serves the
+    /// `document` pages of every file it loads afterwards.
+    fn inherited_imports(
+        &self,
+        file: &Url,
+        inherited: &HashMap<Url, Position>,
+    ) -> Vec<PackageImport> {
+        inherited
+            .iter()
+            .filter(|(loader, _)| *loader != file)
+            .filter_map(|(loader, load)| {
+                let snapshot = self.hierarchies_by_file.get(loader)?;
+                Some(
+                    snapshot
+                        .package_imports
+                        .iter()
+                        .filter(|import| import.effective_from <= *load)
+                        .map(|import| PackageImport {
+                            effective_from: pos!(),
+                            ..import.clone()
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .flatten()
+            .collect()
     }
 
     /// Whether two documents can refer to the same declared global binding.

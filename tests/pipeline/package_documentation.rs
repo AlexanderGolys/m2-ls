@@ -105,3 +105,109 @@ async fn loaded_documentation_covers_package_exports_across_files() {
     }
     server.shutdown().await;
 }
+
+/// A hypertext page `load`ed after `beginDocumentation()` sees the `Text`
+/// markup its loader imported, and rewrites as the SimpleDoc page building
+/// it, its comments kept after the code they follow.
+#[tokio::test]
+async fn loaded_hypertext_pages_see_their_markup_and_rewrite_as_simple_doc() {
+    let main = "newPackage \"P\"\nexport {\"twice\", \"same\"}\ntwice = method(Options => {Limit => 1})\ntwice ZZ := o -> n -> 2 * n\nsame = n -> n\nbeginDocumentation()\nload \"pages.m2\"\nendPackage \"P\"\n";
+    let workspace = TestWorkspace::new(main);
+    let page = concat!(
+        "document {\n",
+        "    Key => {twice, (twice, ZZ)},\n",
+        "    Headline => \"doubles\",\n",
+        "    Usage => \"twice n\",\n",
+        "    Inputs => {\"n\" => ZZ, Limit => ZZ => {\"a bound\"}},\n",
+        "    Outputs => {\"r\" => ZZ => {\"its double, \", TT \"2n\"}},\n",
+        "    \"Doubles \", TT \"n\", \", see \", TO same, \". \", -- keep this\n",
+        "    \"Mail me@home.\",\n",
+        "    UL {\n",
+        "        TO same -- the other\n",
+        "        },\n",
+        "    PARA {\"A second paragraph.\"},\n",
+        "    EXAMPLE {\"twice 3\", \"same 4\"},\n",
+        "    SeeAlso => {same},\n",
+        "    Subnodes => {\n",
+        "        \"Related\",\n",
+        "        TO same, -- TODO: more\n",
+        "        -- TO \"other\",\n",
+        "        TO (twice, ZZ)\n",
+        "        }\n",
+        "    }\n",
+    );
+    let page_uri = workspace.write_file("pages.m2", page);
+    let mut server = LspProcess::spawn().await;
+    server.initialize(&workspace.root_uri()).await;
+    let opened = server.open_document(&page_uri, page).await;
+    let unresolved = response_array(&opened["params"]["diagnostics"])
+        .iter()
+        .filter(|diagnostic| diagnostic["code"] == "E22")
+        .collect::<Vec<_>>();
+    assert!(unresolved.is_empty(), "{unresolved:?}");
+    let actions = server
+        .request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": {"uri": page_uri},
+                "range": {
+                    "start": {"line": 6, "character": 20},
+                    "end": {"line": 6, "character": 20}
+                },
+                "context": {"diagnostics": []}
+            }),
+        )
+        .await;
+    let rewrite = response_array(&actions)
+        .iter()
+        .find(|action| action["title"] == "Convert to SimpleDoc `doc`")
+        .unwrap_or_else(|| panic!("no SimpleDoc rewrite: {actions}"));
+    let edit = &rewrite["edit"]["changes"][&page_uri][0];
+    assert_eq!(edit["range"]["start"], json!({"line": 0, "character": 0}));
+    assert_eq!(edit["range"]["end"], json!({"line": 20, "character": 5}));
+    assert_eq!(
+        edit["newText"],
+        concat!(
+            "doc ///\n",
+            "  Key\n",
+            "    twice\n",
+            "    (twice, ZZ)\n",
+            "  Headline\n",
+            "    doubles\n",
+            "  Usage\n",
+            "    twice n\n",
+            "  Inputs\n",
+            "    n:ZZ\n",
+            "    Limit => ZZ\n",
+            "      a bound\n",
+            "  Outputs\n",
+            "    r:ZZ\n",
+            "      its double, @TT \"2n\"@\n",
+            "  Description\n",
+            "    Text\n",
+            "      Doubles @TT \"n\"@, see @TO same@.\n",
+            "      -- keep this\n",
+            "      Mail me\\@home.\n",
+            "\n",
+            "      @UL { TO same }@\n",
+            "      -- the other\n",
+            "\n",
+            "      A second paragraph.\n",
+            "    Example\n",
+            "      twice 3\n",
+            "      same 4\n",
+            "  SeeAlso\n",
+            "    same\n",
+            "  Subnodes\n",
+            "    :Related\n",
+            "    same\n",
+            "    -- TODO: more\n",
+            "    -- TO \"other\",\n",
+            "    (twice, ZZ)\n",
+            "///",
+        ),
+        "{}",
+        edit["newText"].as_str().unwrap_or_default()
+    );
+    server.shutdown().await;
+}
