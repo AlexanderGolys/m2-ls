@@ -123,6 +123,41 @@ async fn inlay_hints(session: &mut DocumentSession) -> Vec<Value> {
         .expect("expected inlay hints")
 }
 
+/// The inline values of the whole document, each with the line it starts on.
+async fn inline_values(session: &mut DocumentSession) -> Vec<(u64, String)> {
+    let whole = json!({"start": {"line": 0, "character": 0}, "end": {"line": 100, "character": 0}});
+    let response = session
+        .request(
+            "textDocument/inlineValue",
+            json!({
+                "textDocument": {"uri": session.uri()},
+                "range": whole,
+                "context": {"frameId": 0, "stoppedLocation": {
+                    "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}
+                }}
+            }),
+        )
+        .await;
+    response_array(&response)
+        .iter()
+        .map(|value| {
+            (
+                value["range"]["start"]["line"].as_u64().unwrap_or_default(),
+                value["text"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The texts of the inline values of the whole document.
+async fn inline_value_texts(session: &mut DocumentSession) -> Vec<String> {
+    inline_values(session)
+        .await
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect()
+}
+
 /// Decodes a complete semantic-token response into absolute positions and classifications.
 async fn semantic_tokens(session: &mut DocumentSession) -> Vec<(u64, u64, u64, u64)> {
     let response = session
@@ -4668,38 +4703,8 @@ async fn ring_subscripts_evaluate_to_inline_values_and_bound_errors() {
         "f = () -> (V := QQ[v]; V_5)\n",
     ))
     .await;
-    let values = session
-        .request(
-            "textDocument/inlineValue",
-            json!({
-                "textDocument": {"uri": session.uri()},
-                "range": {
-                    "start": {"line": 0, "character": 0},
-                    "end": {"line": 100, "character": 0}
-                },
-                "context": {
-                    "frameId": 0,
-                    "stoppedLocation": {
-                        "start": {"line": 0, "character": 0},
-                        "end": {"line": 0, "character": 0}
-                    }
-                }
-            }),
-        )
-        .await;
-    let values = values
-        .as_array()
-        .unwrap_or_else(|| panic!("expected inline values, got {values}"))
-        .iter()
-        .map(|value| {
-            (
-                value["range"]["start"]["line"].as_u64().unwrap_or_default(),
-                value["text"].as_str().unwrap_or_default().to_string(),
-            )
-        })
-        .collect::<Vec<_>>();
     assert_eq!(
-        values,
+        inline_values(&mut session).await,
         vec![
             (2, "S_6 = z".to_string()),
             (4, "T_1 = x_0".to_string()),
@@ -4837,19 +4842,10 @@ async fn typed_ring_values_follow_aliases_across_document_revisions() {
         let shift = prefix.lines().count() as u64;
         assert_eq!(hover_type_at(&mut session, shift + 4, 0).await, "R");
         assert_eq!(hover_type_at(&mut session, shift + 5, 0).await, "R");
-        let values = session.request("textDocument/inlineValue", json!({
-            "textDocument": {"uri": session.uri()},
-            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 100, "character": 0}},
-            "context": {"frameId": 0, "stoppedLocation": {
-                "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}
-            }}
-        })).await;
+        let values = inline_values(&mut session).await;
         assert!(
-            response_array(&values)
-                .iter()
-                .any(|value| value["text"] == format!("A_1 = {expected}")
-                    && value["range"]["start"]["line"] == shift + 2),
-            "{values}"
+            values.contains(&(shift + 2, format!("A_1 = {expected}"))),
+            "{values:?}"
         );
         assert!(diagnostic_lines(&session, "E14").is_empty());
     }
@@ -4887,22 +4883,7 @@ async fn inline_values_evaluate_exact_arithmetic_and_ring_invariants() {
         "count = numgens I\n",
     );
     let mut session = DocumentSession::open(source).await;
-    let values = session
-        .request(
-            "textDocument/inlineValue",
-            json!({
-                "textDocument": {"uri": session.uri()},
-                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 100, "character": 0}},
-                "context": {"frameId": 0, "stoppedLocation": {
-                    "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}
-                }}
-            }),
-        )
-        .await;
-    let texts: Vec<String> = response_array(&values)
-        .iter()
-        .map(|value| value["text"].as_str().unwrap_or_default().to_owned())
-        .collect();
+    let texts = inline_value_texts(&mut session).await;
     for expected in [
         "2^10 + n = 1029",
         "7 // 2 * 3 = 9",
@@ -4931,6 +4912,42 @@ async fn inline_values_evaluate_exact_arithmetic_and_ring_invariants() {
             "{unexpected:?} must not be evaluated: {texts:?}"
         );
     }
+
+    // The output variables hold what Macaulay2 1.26 binds: a muted input is
+    // still output, a null one leaves `oo` and shifts `ooo` and `oooo`, `oN`
+    // names input `N`, and a function body reads them only when called.
+    session
+        .replace(concat!(
+            "3\n",
+            "oo + 1\n",
+            "5;\n",
+            "oo * 2\n",
+            "x = 7\n",
+            "null\n",
+            "oo - oooo\n",
+            "o1 + o4\n",
+            "f = () -> oo * 3\n",
+            "y := 4\n",
+            "oo + 1\n",
+        ))
+        .await;
+    let values = inline_values(&mut session).await;
+    for expected in [
+        (1, "oo + 1 = 4"),
+        (3, "oo * 2 = 10"),
+        (6, "oo - oooo = -3"),
+        (7, "o1 + o4 = 13"),
+        (10, "oo + 1 = 5"),
+    ] {
+        assert!(
+            values.contains(&(expected.0, expected.1.to_string())),
+            "{expected:?} in {values:?}"
+        );
+    }
+    assert!(
+        !values.iter().any(|(line, _)| *line == 8),
+        "a function body reads `oo` when called: {values:?}"
+    );
     session.shutdown().await;
 }
 
@@ -4957,22 +4974,7 @@ async fn inline_values_name_the_ring_an_expression_lives_in() {
         "T_k * 2\n",
     );
     let mut session = DocumentSession::open(source).await;
-    let values = session
-        .request(
-            "textDocument/inlineValue",
-            json!({
-                "textDocument": {"uri": session.uri()},
-                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 100, "character": 0}},
-                "context": {"frameId": 0, "stoppedLocation": {
-                    "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}
-                }}
-            }),
-        )
-        .await;
-    let texts: Vec<String> = response_array(&values)
-        .iter()
-        .map(|value| value["text"].as_str().unwrap_or_default().to_owned())
-        .collect();
+    let texts = inline_value_texts(&mut session).await;
     for expected in [
         "(1 + x - z) * y in C",
         "p + 1/2 in U",

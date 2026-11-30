@@ -10,7 +10,9 @@
 //! - what the program writes out: `1024`, `true`, `QQ[x, y]`,
 //!   `matrix {{1, 2}, {3, 4}}`;
 //! - a name, which has the value its assignment recorded on its binding,
-//!   next to its type;
+//!   next to its type, or for `oo`, `ooo`, `oooo` and `oN` the value an
+//!   earlier input left in the output variables;
+//! - an assignment to a name, `x = v` or `x := v`, which has the value `v`;
 //! - an operation, computed by the [`Rules`] registered for it from the
 //!   [`Knowledge`] of its arguments: `2^10`, `gcd(12, 18)`, `not true`.
 //!
@@ -27,7 +29,7 @@ use tower_lsp::lsp_types::Position;
 use super::inference::session::InferenceSession;
 use super::known_value::{ExactNumber, KnownRing, KnownValue};
 use super::typechecker::TypeChecker;
-use super::{Analysis, BindingStateId, BindingView, InfixSyntax};
+use super::{Analysis, BindingStateId, BindingView, InfixSyntax, OutputReference};
 use crate::meta::BindingRole;
 use crate::node_metadata::SyntaxSnapshot;
 use crate::object_registry::{ObjectKnowledge, ObjectName};
@@ -142,6 +144,7 @@ where
                 Some(ExactNumber::integer(value.trim().parse().ok()?).into())
             }
             Expr::Symbol(symbol) => self.named(symbol),
+            Expr::Assign(assignment) => self.assigned(assignment),
             Expr::Prefix(prefix) => {
                 self.apply(OperationName::Prefix(prefix.op.spelling()), [&*prefix.expr])
             }
@@ -192,11 +195,23 @@ where
             return match symbol.text() {
                 TRUE => Some(true.into()),
                 FALSE => Some(false.into()),
-                name => Self::number_ring(name).map(Into::into),
+                name => match OutputReference::parse(name) {
+                    Some(reference) => self.session.output(symbol, reference).value,
+                    None => Self::number_ring(name).map(Into::into),
+                },
             };
         };
         (binding.is_settled && !binding.view.state.is_ring_generator)
             .then(|| binding.view.state.known_value.clone())?
+    }
+
+    /// The value of `assignment`, which Macaulay2 returns as the value
+    /// assigned. Only an assignment to a name is followed: assigning through
+    /// `#`, `.`, `_` or `<-`, or installing a method, runs code the program
+    /// may install, and `x += v` returns `x + v` rather than `v`.
+    fn assigned(&self, assignment: &'ast ExprAssign) -> Option<KnownValue> {
+        let parts = assignment.parts();
+        matches!(parts.target, AssignmentTarget::Symbol(_)).then(|| self.value(parts.value))?
     }
 
     /// The name of the library function `head` calls: a name no binding of

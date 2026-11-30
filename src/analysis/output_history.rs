@@ -14,9 +14,15 @@
 //! Neither `oo` nor `ooo` is ever null — they start as their own symbols — so
 //! every input shifts `ooo` and `oooo`, and only a non-null one replaces `oo`.
 //! An input that errors runs no `AfterEval`: the variables stay as they were.
+//!
+//! What the analysis knows of each variable is an [`OutputKnowledge`]: the
+//! classes it may hold and, where the program determines it, its value. After
+//! `3`, `oo + 1` evaluates to `4`; after `5;` and `print 2`, `oo` is still `5`.
 
 use std::num::NonZeroUsize;
+use std::ops::BitOr;
 
+use super::known_value::KnownValue;
 use crate::typesystem::InferredType;
 
 /// `oo`, `ooo` and `oooo`, nearest output first: the depth of the stack
@@ -58,53 +64,100 @@ impl OutputReference {
     }
 }
 
-/// What one input leaves for the output variables: its value with `null`
-/// taken out, and whether it may be `null`, which binds nothing.
+/// What is known of the value an output variable holds: the classes it may
+/// have, and the value itself where every way of reaching it agrees.
 ///
-/// `x = 2` leaves a `ZZ`; `print x` leaves nothing and may be null;
-/// `if b then 2` leaves a `ZZ` and may be null; `error "e"` leaves nothing
-/// and is never null, as it diverges.
+/// After `2`, `oo` is the `ZZ` `2`; after `1` and then `if b then 2`, which
+/// may leave `oo` alone, it is a `ZZ` that may be `1` or `2`, so of no known value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutputKnowledge {
+    /// The classes the value may have.
+    pub classes: InferredType,
+    /// The value, when the program determines it.
+    pub value: Option<KnownValue>,
+}
+
+impl OutputKnowledge {
+    /// Knowledge of a value of `classes`, known to be `value` when that is present.
+    pub fn new(classes: InferredType, value: Option<KnownValue>) -> Self {
+        Self { classes, value }
+    }
+
+    /// Nothing known: any class, no value.
+    pub fn unknown() -> Self {
+        Self::new(InferredType::unknown(), None)
+    }
+}
+
+/// The knowledge holding whichever of the two values the variable has.
+impl BitOr for OutputKnowledge {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self {
+            classes: self.classes | other.classes,
+            value: self
+                .value
+                .filter(|value| other.value.as_ref() == Some(value)),
+        }
+    }
+}
+
+/// What one input leaves for the output variables: what is known of its
+/// value when that is not `null`, and whether it may be `null`, which binds
+/// nothing.
+///
+/// `x = 2` leaves the `ZZ` `2`; `print x` leaves nothing and may be null;
+/// `if b then 2` leaves the `ZZ` `2` and may be null; `error "e"` leaves
+/// nothing and is never null, as it diverges.
 #[derive(Debug, Clone)]
 pub struct CellOutput {
-    /// Classes of the value when it is not null.
-    value: InferredType,
+    /// The value when it is not null; absent when the input never ends with one.
+    value: Option<OutputKnowledge>,
     /// Whether the value may be `null`.
     may_be_null: bool,
 }
 
 impl CellOutput {
-    /// The output of an input whose value has classes `value` outside
-    /// `Nothing`, and is `null` when `may_be_null`.
-    pub fn new(value: InferredType, may_be_null: bool) -> Self {
+    /// The output of an input ending, unless with `null` when `may_be_null`,
+    /// with a value `value` describes; `None` when it never does.
+    pub fn new(value: Option<OutputKnowledge>, may_be_null: bool) -> Self {
         Self { value, may_be_null }
     }
 
     /// Whether the input never finishes, so runs no `AfterEval`.
     fn diverges(&self) -> bool {
-        !self.may_be_null && self.value == InferredType::diverges()
+        !self.may_be_null && self.value.is_none()
+    }
+
+    /// What a variable holds after the input, which does not diverge: its
+    /// non-null value, or `kept` when `may_keep` says the variable may keep it.
+    fn outcome(&self, kept: &OutputKnowledge, may_keep: bool) -> OutputKnowledge {
+        self.value
+            .iter()
+            .cloned()
+            .chain(may_keep.then(|| kept.clone()))
+            .reduce(BitOr::bitor)
+            .expect("an input that does not diverge ends with a value or null")
     }
 
     /// What `oN` holds afterwards, `unbound` being the `Symbol` it is
     /// while nothing was assigned to it.
-    pub fn absolute(&self, unbound: &InferredType) -> InferredType {
-        if self.may_be_null || self.diverges() {
-            self.value.clone() | unbound.clone()
-        } else {
-            self.value.clone()
-        }
+    pub fn absolute(&self, unbound: &OutputKnowledge) -> OutputKnowledge {
+        self.outcome(unbound, self.may_be_null || self.diverges())
     }
 }
 
-/// The classes of `oo`, `ooo` and `oooo` at one point of the document.
+/// What is known of `oo`, `ooo` and `oooo` at one point of the document.
 ///
-/// After `1`, `"a"` and `print 2` they hold `String`, `String` and `ZZ`: the
-/// null output of `print` shifted `ooo` and `oooo` but left `oo`.
+/// After `1`, `"a"` and `print 2` they hold `"a"`, `"a"` and `1`: the null
+/// output of `print` shifted `ooo` and `oooo` but left `oo`.
 #[derive(Debug, Clone)]
-pub struct OutputStack([InferredType; RELATIVE_NAMES.len()]);
+pub struct OutputStack([OutputKnowledge; RELATIVE_NAMES.len()]);
 
 impl OutputStack {
     /// The stack before any output, each variable holding its own `Symbol`.
-    pub fn initial(unbound: InferredType) -> Self {
+    pub fn initial(unbound: &OutputKnowledge) -> Self {
         Self(RELATIVE_NAMES.map(|_| unbound.clone()))
     }
 
@@ -114,16 +167,15 @@ impl OutputStack {
             return self.clone();
         }
         let [nearest, middle, _] = self.0.clone();
-        let newest = if output.may_be_null {
-            output.value.clone() | nearest.clone()
-        } else {
-            output.value.clone()
-        };
-        Self([newest, nearest, middle])
+        Self([
+            output.outcome(&nearest, output.may_be_null),
+            nearest,
+            middle,
+        ])
     }
 
     /// The entry `distance` places back.
-    pub fn get(&self, distance: NonZeroUsize) -> &InferredType {
+    pub fn get(&self, distance: NonZeroUsize) -> &OutputKnowledge {
         &self.0[distance.get() - 1]
     }
 }
@@ -135,7 +187,7 @@ impl OutputStack {
 #[derive(Debug)]
 pub struct OutputHistory {
     /// What a variable no output was assigned to holds: its own `Symbol`.
-    unbound: InferredType,
+    unbound: OutputKnowledge,
     /// The output of each input, in order.
     outputs: Vec<CellOutput>,
     /// The stack before each input, and after the last: one more than
@@ -146,8 +198,9 @@ pub struct OutputHistory {
 impl OutputHistory {
     /// The history before the first input.
     pub fn new(unbound: InferredType) -> Self {
+        let unbound = OutputKnowledge::new(unbound, None);
         Self {
-            stacks: vec![OutputStack::initial(unbound.clone())],
+            stacks: vec![OutputStack::initial(&unbound)],
             unbound,
             outputs: Vec::new(),
         }
@@ -167,7 +220,7 @@ impl OutputHistory {
 
     /// What `reference` holds while input `input`, counted from zero, runs.
     /// Needs the outputs of every input before it.
-    pub fn reference(&self, reference: OutputReference, input: usize) -> InferredType {
+    pub fn reference(&self, reference: OutputReference, input: usize) -> OutputKnowledge {
         match reference {
             OutputReference::Relative(distance) => self.stacks[input].get(distance).clone(),
             OutputReference::Absolute(number) if number.get() <= input => {

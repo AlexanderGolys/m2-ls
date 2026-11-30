@@ -68,7 +68,16 @@ ideal(x^2, y)                -- = ideal with 2 generators
   program assigns it exactly once, in a scope enclosing the use, so the
   value cannot depend on control flow. `m = 2` and `m = m + 1` leave `m`
   unknown, and so does `m = 2` followed by `if c then m = 3` or by a
-  function assigning `m`.
+  function assigning `m`. An assignment to a name has the value it assigns,
+  as in Macaulay2: `(x = 3) + 1` is `4`. Assigning through `#`, `_` or `<-`
+  runs methods the program may install and stays unknown, and so does
+  `x += 1`.
+- **Output variables.** `oo`, `ooo`, `oooo` and `o1`, `o2`, … hold what the
+  earlier inputs left, following the same rules as their
+  [types](hover.md): after `3`, `oo + 1` is `4`; after `5;` and `null`,
+  `oo * 2` is `10`. A variable that an input may or may not change keeps a
+  value only when both outcomes agree on it, and a function body, which reads
+  the variables when it is called, sees none.
 - **Types.** Some values follow from a type alone. `instance(x, T)` is
   `true` when every class `x` may have lies within `T`, and `false` when
   none can: in `f ZZ := n -> instance(n, Number)` it is `true`, with

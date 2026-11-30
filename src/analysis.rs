@@ -30,7 +30,7 @@ mod typechecker;
 
 pub use evaluation::Evaluator;
 pub use known_value::{KnownValue, MatrixShape};
-pub use output_history::{CellOutput, OutputHistory, OutputReference};
+pub use output_history::{CellOutput, OutputHistory, OutputKnowledge, OutputReference};
 pub use ring::RingVariableError;
 
 use m2_syn::nodes::{

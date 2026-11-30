@@ -82,6 +82,9 @@ e = o2      -- String: the muted "a" is output 2
 f = () -> oo    -- Thing: a function reads oo when it is called
 ```
 
+Where the inputs determine it, the variables also have a value, which
+[inline values](rings.md#computed-values) show: after `3`, `oo + 1` is `4`.
+
 A method function you wrote lists all its installations, with the codomains
 they declare or that inference deduces:
 

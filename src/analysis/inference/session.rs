@@ -11,8 +11,8 @@ use m2_syn::{nodes::*, Spanned};
 use tower_lsp::lsp_types::Position;
 
 use crate::analysis::{
-    CallStaticFacts, CellOutput, Evaluator, KnownValue, Operator, OutputHistory, OutputReference,
-    TypeChecker,
+    CallStaticFacts, CellOutput, Evaluator, KnownValue, Operator, OutputHistory, OutputKnowledge,
+    OutputReference, TypeChecker,
 };
 use crate::node_metadata::SyntaxSnapshot;
 use crate::object_registry::{ObjectKnowledge, ObjectName, OperatorForm};
@@ -165,8 +165,31 @@ where
         self.outputs.borrow()
     }
 
-    /// What `cell` leaves for the output variables, inferred against the
-    /// outputs of the inputs before it.
+    /// What the output variable `symbol` holds where it is read. A function
+    /// body reads it when called, after outputs no document order fixes.
+    pub fn output(&self, symbol: &'ast Symbol, reference: OutputReference) -> OutputKnowledge {
+        let Some(bytes) = self.source.syntax_bytes(symbol) else {
+            return OutputKnowledge::unknown();
+        };
+        let (input, cell) = self
+            .inputs()
+            .enumerate()
+            .find_map(|(input, (range, cell))| {
+                range.contains(&bytes.start).then_some((input, cell))
+            })
+            .expect("a document symbol lies in an input");
+        let in_function = CursorSyntax::at([cell], bytes.start, self.source)
+            .expressions
+            .iter()
+            .any(|expression| matches!(expression, Expr::Function(_)));
+        if in_function {
+            return OutputKnowledge::unknown();
+        }
+        self.outputs_before(input).reference(reference, input)
+    }
+
+    /// What `cell` leaves for the output variables, inferred and evaluated
+    /// against the outputs of the inputs before it.
     fn cell_output(&self, cell: &'ast Cell) -> CellOutput {
         let position = self
             .source
@@ -181,7 +204,15 @@ where
             self.checker
                 .subtype_evidence(candidate, bound, position, &knowledge)
         }) != SubtypeEvidence::Disproven;
-        CellOutput::new(value.without_leaf(&nothing), may_be_null)
+        let classes = value.without_leaf(&nothing);
+        let value = match &cell.elems {
+            Elements::Single(expression) => self.evaluator().value(expression),
+            Elements::Pack(_) => None,
+        };
+        CellOutput::new(
+            (classes != InferredType::diverges()).then(|| OutputKnowledge::new(classes, value)),
+            may_be_null,
+        )
     }
 
     /// Infers an expression, distinguishing identical spans and different lexical scopes.
@@ -273,35 +304,13 @@ where
         }
     }
 
-    /// What the output variable `symbol` holds where it is read. A function
-    /// body reads it when called, after outputs no document order fixes.
+    /// The classes the output variable `symbol` holds where it is read.
     pub fn output_type(&self, symbol: &'ast Symbol, reference: OutputReference) -> InferredType {
-        let (Some(bytes), Some(position)) = (
-            self.session.source.syntax_bytes(symbol),
-            self.position(symbol),
-        ) else {
+        let Some(position) = self.position(symbol) else {
             return InferredType::unknown();
         };
-        let (input, cell) = self
-            .session
-            .inputs()
-            .enumerate()
-            .find_map(|(input, (range, cell))| {
-                range.contains(&bytes.start).then_some((input, cell))
-            })
-            .expect("a document symbol lies in an input");
-        let in_function = CursorSyntax::at([cell], bytes.start, self.session.source)
-            .expressions
-            .iter()
-            .any(|expression| matches!(expression, Expr::Function(_)));
-        if in_function {
-            return InferredType::unknown();
-        }
-        let held = self
-            .session
-            .outputs_before(input)
-            .reference(reference, input);
         let knowledge = self.session.checker.knowledge_at(position);
+        let held = self.session.output(symbol, reference).classes;
         held.resolved_by(|name| {
             self.session
                 .checker
