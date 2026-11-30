@@ -706,6 +706,22 @@ LIBRARY_GLOBAL_VALUE {
         severity: ERROR,
     }
 
+    /// A method declared with a bare `Dispatch => Type`. It dispatches on its
+    /// whole argument as a type, but an argument sequence is never a type, so
+    /// every call passing other than one type finds no method; for one type it
+    /// is `Dispatch => {Type}`, which the fix writes instead.
+    ///
+    /// ```m2
+    /// targetName = method(Dispatch => Type)
+    /// targetName Ring := R -> "a ring type"
+    /// targetName(PolynomialRing, 3) -- no method, even with targetName(Ring, ZZ) installed
+    /// ```
+SINGLE_TYPE_DISPATCH {
+        code: "E27",
+        name: "single-type-dispatch",
+        severity: WARNING,
+    }
+
     /// A sum, difference or product of matrices whose dimensions the program
     /// determines and which do not combine: Macaulay2 rejects them when it
     /// evaluates the expression.

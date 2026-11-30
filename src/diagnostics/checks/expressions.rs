@@ -168,6 +168,7 @@ impl<'a> ExpressionChecks<'a, '_> {
         };
         self.missing_closing_delimiter(expression);
         self.rewrite(expression, RewriteKind::AmbiguousFloatMemberAccess);
+        self.rewrite(expression, RewriteKind::SingleTypeDispatch);
         if let Some((node, parts)) = &assignment {
             self.multiple_assignment_targets(node, parts, &knowledge);
             self.colon_equal_part_assignment(parts);
@@ -539,6 +540,12 @@ impl<'a> ExpressionChecks<'a, '_> {
                 &catalog::AMBIGUOUS_FLOAT_MEMBER_ACCESS,
                 format!(
                     "This is parsed as application to a float literal; use `{replacement}` for member access"
+                ),
+            ),
+            RewriteKind::SingleTypeDispatch => (
+                &catalog::SINGLE_TYPE_DISPATCH,
+                format!(
+                    "`Dispatch => Type` looks the whole argument up as a type, so any call passing other than one type finds no method; `Dispatch => {replacement}` dispatches that one type the same way"
                 ),
             ),
             RewriteKind::RedundantControlParentheses => (

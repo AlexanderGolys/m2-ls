@@ -49,3 +49,4 @@ simplifyDoubleNot = if not not doubleNotValue then doubleNotResult
 keepSimpleIf = if simpleCondition then simpleResult
 rawDelimiter = "a\/\/\/b"
 
+ringTarget = method(Dispatch => Type)

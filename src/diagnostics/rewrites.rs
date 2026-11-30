@@ -19,7 +19,7 @@ use m2_syn::nodes::{
 use m2_syn::visit::{self, Visit};
 use m2_syn::{Spanned, Token};
 
-use crate::analysis::{Analysis, InfixSyntax};
+use crate::analysis::{Analysis, InfixSyntax, MethodConstructor};
 use crate::diagnostics::{catalog, DiagnosticRule};
 use crate::node_metadata::binding_precedence;
 use crate::object_registry::ObjectRegistry;
@@ -47,6 +47,9 @@ use unary_call::UnarySymbolCall;
 pub enum RewriteKind {
     /// `x .3`, an application to a float literal, meant as `x#3`.
     AmbiguousFloatMemberAccess,
+    /// The `Type` of `method(Dispatch => Type)`, which only one-type calls
+    /// can pass, written as the `{Type}` dispatching them the same way.
+    SingleTypeDispatch,
     /// Parentheses around a control expression its keyword already delimits.
     RedundantControlParentheses,
     /// A null test that `??=` expresses.
@@ -115,6 +118,7 @@ impl RewriteKind {
     pub fn rule(self) -> &'static DiagnosticRule {
         match self {
             Self::AmbiguousFloatMemberAccess => &catalog::AMBIGUOUS_FLOAT_MEMBER_ACCESS,
+            Self::SingleTypeDispatch => &catalog::SINGLE_TYPE_DISPATCH,
             Self::RedundantControlParentheses => &catalog::REDUNDANT_CONTROL_PARENTHESES,
             Self::CoalescingAssignment | Self::Coalescence => &catalog::PREFER_COALESCENCE,
             Self::InlinedNullBinding => &catalog::INLINE_NULL_BINDING,
@@ -360,6 +364,15 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
                 None,
                 replacement,
             );
+            if let Some(dispatch) = call.single_type_dispatch() {
+                let replacement = format!("{{{}}}", self.text(dispatch));
+                self.push(
+                    RewriteKind::SingleTypeDispatch,
+                    dispatch,
+                    None,
+                    Some(replacement),
+                );
+            }
         }
         if let Some(&(_, owner)) = self
             .control_slots

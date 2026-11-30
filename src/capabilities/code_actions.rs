@@ -168,6 +168,7 @@ struct CodeActionContext<'a, 'request> {
 fn rewrite_title(site: &RewriteSite<'_>) -> &'static str {
     match site.kind {
         RewriteKind::AmbiguousFloatMemberAccess => "Rewrite as member access",
+        RewriteKind::SingleTypeDispatch => "Dispatch on a list `{Type}`",
         RewriteKind::RedundantControlParentheses => "Remove redundant parentheses",
         RewriteKind::CoalescingAssignment => "Use `??=` coalescing assignment",
         RewriteKind::Coalescence => "Use `??` coalescence",
@@ -197,6 +198,7 @@ fn requires_diagnostic(site: &RewriteSite<'_>) -> bool {
         || matches!(
             site.kind,
             RewriteKind::AmbiguousFloatMemberAccess
+                | RewriteKind::SingleTypeDispatch
                 | RewriteKind::CoalescingAssignment
                 | RewriteKind::Coalescence
                 | RewriteKind::InlinedNullBinding
@@ -588,6 +590,7 @@ impl<'a> CodeActionContext<'a, '_> {
         let is_try = |expression: &Expr| matches!(expression, Expr::Try(_));
         [
             member_access,
+            self.innermost_site(RewriteKind::SingleTypeDispatch),
             coalescence,
             parentheses,
             self.innermost_site(RewriteKind::BooleanComparison),

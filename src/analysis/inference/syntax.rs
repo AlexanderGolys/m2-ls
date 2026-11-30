@@ -23,6 +23,12 @@ pub trait MethodConstructor {
     fn method_option(&self, option: MethodDeclarationOption) -> Option<&Expr>;
     /// Runtime class when this call is a method constructor.
     fn method_class(&self) -> Option<TypeRole>;
+    /// The `Type` of a bare `Dispatch => Type`, as in
+    /// `method(Dispatch => Type)`. It dispatches on the whole argument as a
+    /// type, so only calls passing exactly one type can find a method: the
+    /// one-argument dispatch of `Dispatch => {Type}`, with every other call
+    /// rejected.
+    fn single_type_dispatch(&self) -> Option<&Expr>;
 }
 impl MethodConstructor for ExprBinary {
     fn method_option(&self, option: MethodDeclarationOption) -> Option<&Expr> {
@@ -69,6 +75,12 @@ impl MethodConstructor for ExprBinary {
         } else {
             TypeRole::MethodFunction
         })
+    }
+    fn single_type_dispatch(&self) -> Option<&Expr> {
+        let dispatch = self.method_option(MethodDeclarationOption::Dispatch)?;
+        (self.method_class()? == TypeRole::MethodFunctionSingle
+            && dispatch.symbol_name() == Some(TypeRole::Type.object_name().name()))
+        .then_some(dispatch)
     }
 }
 

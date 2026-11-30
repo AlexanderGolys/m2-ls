@@ -89,6 +89,7 @@ next.
 | `E24` | `division-by-zero` | error | a number divided by an exact zero written out: `1/0`, `1.5/0`; `1/0.` is valid and gives infinity |
 | `E25` | `package-rebinding` | error | assigning to a package's name, such as `Core = 3`: Macaulay2 accepts it, after which `package` returns `null` for everything the package defines |
 | `E26` | `library-global-value` | error | giving a library setting Macaulay2 lets you rebind a value it cannot hold: another class than it holds, `allowableThreads = matrix {{1}}`, or an integer outside its accepted range, `allowableThreads = 0` |
+| `E27` | `single-type-dispatch` | warning | `method(Dispatch => Type)`: the whole argument is looked up as a type, so every call passing other than one type finds no method; fix: `Dispatch => {Type}`, which dispatches one type the same way |
 | `T01` | `parallel-assignment-type` | error | `(a, b) = 5` |
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |
