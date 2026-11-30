@@ -496,9 +496,16 @@ where
         if let Some(reference) = OutputReference::parse(name) {
             return self.output_type(symbol, reference);
         }
+        // A record's class is the object's runtime class, an exact point. No
+        // object's class is `Thing` itself, so a record classed `Thing` is one
+        // whose class is unknown, such as a global another file assigns
+        // `join(…)`: it is some `Thing`, never exactly `Thing`.
         knowledge.get_record(&ObjectName::new(name)).map_or_else(
             || self.exact(symbol, TypeRole::Symbol),
             |record| {
+                if record.class == TypeRole::Thing.object_name() {
+                    return InferredType::unknown();
+                }
                 record
                     .class_id
                     .clone()
