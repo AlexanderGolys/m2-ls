@@ -132,7 +132,8 @@ async fn data_strings_do_not_create_documentation_references() {
 }
 
 /// Declaration lints distinguish missing values, intentional protected
-/// constants, and invalid calls of fixed-parameter source functions.
+/// constants, unresolved installation domains, and invalid calls of
+/// fixed-parameter source functions.
 #[tokio::test]
 async fn declarations_and_fixed_calls_report_their_contracts() {
     let mut session = DocumentSession::open("").await;
@@ -141,6 +142,16 @@ async fn declarations_and_fixed_calls_report_their_contracts() {
         ("g = (x) -> x\ng(1,2)\n", "T07", true),
         ("g = x -> x\ng(1,2)\n", "T07", false),
         ("f = method(TypicalValue => missingType)\n", "E22", true),
+        // An installation dispatches on its domains, which a symbol cannot be.
+        ("net Mistyped := x -> x\n", "E22", true),
+        ("net Mistyped := x -> x\n", "S31", false),
+        ("Mistyped + ZZ := (x, y) -> x\n", "E22", true),
+        (
+            "new HashTable of Mistyped from List := (A, B, l) -> l\n",
+            "E22",
+            true,
+        ),
+        ("x = new MutableHashTable\nx_1 = 2\n", "E22", false),
         ("x = Unintroduced\n", "S31", true),
         ("protect Introduced\nx = Introduced\n", "S31", false),
         ("x = symbol Explicit\n", "S31", false),

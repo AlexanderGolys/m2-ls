@@ -84,7 +84,7 @@ next.
 | `E19` | `manual-type-dispatch` | warning | three or more `instance` tests of the same function parameter anywhere in its body; consider method specializations |
 | `E20` | `list-record-shape` | warning | a list-family `instance` check combined with a fixed length above one; consider a hash-table-based record type |
 | `E21` | `float-key` | error | a floating-point key or index, including a key inferred to have floating-point type; approximate equality makes lookup unreliable |
-| `E22` | `unresolved-value` | error | an unbound callable, constructor type, Boolean operand or condition, or indexed receiver; declare or explicitly import the value |
+| `E22` | `unresolved-value` | error | an unbound callable, constructor type, installation domain, Boolean operand or condition, or indexed receiver; declare or explicitly import the value |
 | `E23` | `matrix-shape-mismatch` | error | a sum, difference or product of matrices written out whose dimensions cannot combine: `A * A` for a 2×3 `A` |
 | `E24` | `division-by-zero` | error | a number divided by an exact zero written out: `1/0`, `1.5/0`; `1/0.` is valid and gives infinity |
 | `E25` | `package-rebinding` | error | assigning to a package's name, such as `Core = 3`: Macaulay2 accepts it, after which `package` returns `null` for everything the package defines |
@@ -420,8 +420,11 @@ counts only its effective installation. A declaration already specifying a
 ## Resolved values and symbolic names
 
 `E22` requires a definition where syntax needs a value: the function in a call,
-the class after `new`, a bare `if`/`while` condition, a Boolean operand, or the
-receiver of indexed access. Parameters and declared values remain valid even
+the class after `new`, a bare `if`/`while` condition, a Boolean operand, the
+receiver of indexed access, or a domain an installation dispatches on. A
+misspelled domain, as in `net Mistyped := x -> x` or `Mistyped + ZZ := …`,
+evaluates to the symbol it spells, on which Macaulay2 refuses to install
+anything. Parameters and declared values remain valid even
 when their types are unknown. Option keys, enum-like symbols, and quoted symbols
 do not become missing-value errors.
 

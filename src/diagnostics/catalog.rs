@@ -137,11 +137,13 @@ FLOAT_KEY {
         severity: ERROR,
     }
 
-    /// A required callable, type, receiver, or condition has no binding in the
-    /// declared environment. An intentional symbol is valid outside these slots.
+    /// A required callable, type, installation domain, receiver, or condition
+    /// has no binding in the declared environment. An intentional symbol is
+    /// valid outside these slots.
     ///
     /// ```m2
     /// missingFunction 1
+    /// net Mistyped := x -> x
     /// ```
 UNRESOLVED_VALUE {
         code: "E22",

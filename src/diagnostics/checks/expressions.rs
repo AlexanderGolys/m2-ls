@@ -243,6 +243,11 @@ impl<'a> ExpressionChecks<'a, '_> {
                 }
             }
             Expr::New(node) => self.required_value(&node.class, "type", knowledge),
+            Expr::Assign(assignment) => {
+                for domain in assignment.parts().installation_domains() {
+                    self.required_value(domain, "installation domain", knowledge);
+                }
+            }
             Expr::If(node) => self.required_value(&node.cond, "Boolean condition", knowledge),
             Expr::While(node) => self.required_value(&node.cond, "Boolean condition", knowledge),
             Expr::Binary(index) if index.op.spelling() == <Token![#]>::SPELLING => {
@@ -265,7 +270,9 @@ impl<'a> ExpressionChecks<'a, '_> {
     }
 
     /// Reports an unbound name only when its position requires a resolved
-    /// value. Forward global declarations and unknown-typed parameters are
+    /// value, once even where several slots require it: the `T` of
+    /// `new T from List := …` is both the class of `new` and a domain.
+    /// Forward global declarations and unknown-typed parameters are
     /// declarations, so neither is confused with an ambient free symbol.
     fn required_value(
         &mut self,
@@ -289,6 +296,13 @@ impl<'a> ExpressionChecks<'a, '_> {
                 binding.name.name() == name && binding.scope_idx == 0 && binding.potential_export
             })
         {
+            return;
+        }
+        let range = self.context.source.range_for_syntax(symbol);
+        if self.sink.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule.code == catalog::UNRESOLVED_VALUE.code
+                && Some(diagnostic.finding.range) == range
+        }) {
             return;
         }
         self.spawn(&catalog::UNRESOLVED_VALUE, symbol,

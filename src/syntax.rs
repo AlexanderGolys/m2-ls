@@ -254,6 +254,32 @@ pub struct AssignmentParts<'ast> {
     pub codomain: Option<&'ast Expr>,
 }
 
+impl<'ast> AssignmentParts<'ast> {
+    /// The expressions an installation by `:=` dispatches on, which Macaulay2
+    /// requires to be hash tables, such as types: `ZZ` and `QQ` of
+    /// `f(ZZ, QQ) := …`, `T` and `S` of `T + S := …`, `T` of `- T := …`, and
+    /// `T`, `P` and `I` of `new T of P from I := …`. Any other assignment,
+    /// such as the indexed assignment `x_i = v`, dispatches on none.
+    pub fn installation_domains(&self) -> Vec<&'ast Expr> {
+        if self.operator != AssignmentOperator::Local {
+            return Vec::new();
+        }
+        match self.target {
+            AssignmentTarget::Method { signature, .. } => {
+                signature.arguments().into_iter().flatten().collect()
+            }
+            AssignmentTarget::Operator(Expr::Binary(binary)) => vec![&binary.left, &binary.right],
+            AssignmentTarget::Operator(Expr::Prefix(prefix)) => vec![&prefix.expr],
+            AssignmentTarget::Operator(Expr::Postfix(postfix)) => vec![&postfix.expr],
+            AssignmentTarget::New(new) => std::iter::once(&*new.class)
+                .chain(new.of_clause.iter().map(|clause| &*clause.expr))
+                .chain(new.from_clause.iter().map(|clause| &*clause.expr))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// Structural view of the generated assignment alternatives.
 pub trait AssignmentSyntax {
     /// Target, operator, and value of this assignment.
