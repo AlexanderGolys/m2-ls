@@ -94,7 +94,7 @@ use capabilities::inlining::LoadedFiles;
 use capabilities::navigation::{
     document_link_request, document_links_response, global_reference_ranges,
     goto_declaration_response, goto_definition_response, goto_implementation_response,
-    goto_type_definition_response, is_valid_m2_identifier, prepare_rename_range, reference_target,
+    goto_type_definition_response, prepare_rename_range, reference_target,
     references_response, rename_edits, resolve_document_link, workspace_symbols_response,
     ReferenceTarget,
 };
@@ -2022,7 +2022,7 @@ impl LanguageServer for Backend {
         let uri = &params.text_document_position.text_document.uri;
         let position = params.text_document_position.position;
         let new_name = params.new_name.trim();
-        if !is_valid_m2_identifier(new_name) {
+        if !Macaulay2Conventions::is_identifier(new_name) {
             // Renaming to an invalid identifier would silently produce
             // unparsable code; refuse instead.
             return Ok(None);

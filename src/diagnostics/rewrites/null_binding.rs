@@ -17,6 +17,7 @@ use super::{
     guarded_value, may_fail, symbol_assignment, NullBranch, NullTest, RewriteKind, RewriteSite,
     RewriteSites,
 };
+use crate::macaulay2::Macaulay2Conventions;
 use crate::source::{ByteRange, SourceNavigation};
 use crate::syntax::{ClauseSyntax, ExpressionSyntax};
 
@@ -50,10 +51,8 @@ enum Outcome<'ast> {
 
 /// Whether `text` mentions `name` as a whole identifier.
 fn mentions(text: &str, name: &str) -> bool {
-    text.split(|character: char| {
-        !(character.is_alphanumeric() || character == '\'' || character == '$')
-    })
-    .any(|word| word == name)
+    text.split(|character: char| !Macaulay2Conventions::continues_identifier(character))
+        .any(|word| word == name)
 }
 
 impl<'ast, Source: SourceNavigation + ?Sized> RewriteSites<'ast, '_, Source> {

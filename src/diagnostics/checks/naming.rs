@@ -1,7 +1,10 @@
 //! Naming conventions shared by declaration and option diagnostics.
 
-/// Whether a name consists of ASCII letters and digits without separators,
-/// and starts with the requested case. Leading underscores mark unused locals.
+use crate::macaulay2::Macaulay2Conventions;
+
+/// Whether a name starts with an ASCII letter of the requested case and
+/// continues as an identifier does, primes included: `AttribToken'` is
+/// PascalCase. Leading underscores mark unused locals.
 pub(super) fn follows_case(name: &str, uppercase: bool) -> bool {
     let name = name.trim_start_matches('_');
     let mut characters = name.chars();
@@ -11,7 +14,7 @@ pub(super) fn follows_case(name: &str, uppercase: bool) -> bool {
         } else {
             first.is_ascii_lowercase()
         }
-    }) && characters.all(|character| character.is_ascii_alphanumeric())
+    }) && characters.all(Macaulay2Conventions::continues_identifier)
 }
 
 /// The prefix of the name of a predicate.

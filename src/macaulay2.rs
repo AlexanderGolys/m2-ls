@@ -1,5 +1,7 @@
 //! Shared Macaulay2 language names, documentation rules, and installation layouts.
 
+use std::ops::RangeInclusive;
+
 /// Macaulay2 names and conventions used for parsing and source discovery.
 ///
 /// Installation paths follow `Layout` in its startup code (`startup.m2.in`,
@@ -154,6 +156,53 @@ impl Macaulay2Conventions {
 
     /// The headline length past which `document` rejects the headline.
     pub const HEADLINE_MAXIMUM_LENGTH: usize = 200;
+
+    /// The characters besides letters and digits an identifier may continue
+    /// with, the `ALNUMEXTRA` class of the interpreter's `ctype.d`: `x'`,
+    /// `f''`, `a$b`.
+    pub const IDENTIFIER_MARKS: [char; 2] = ['$', '\''];
+
+    /// The non-ASCII characters the interpreter's `ismathoperator`
+    /// (`ctype.d`) lexes as operator tokens of their own rather than letters:
+    /// Latin-1 punctuation and symbols such as `§` and `·`, then `×` and `÷`,
+    /// the arrows with the mathematical operators and technical symbols, the
+    /// miscellaneous mathematical symbols with the supplemental arrows A, and
+    /// the supplemental arrows B through the miscellaneous symbols and arrows.
+    pub const MATH_OPERATOR_RANGES: [RangeInclusive<char>; 6] = [
+        '\u{A0}'..='\u{BF}',
+        '\u{D7}'..='\u{D7}',
+        '\u{F7}'..='\u{F7}',
+        '\u{2180}'..='\u{23FF}',
+        '\u{27C0}'..='\u{27FF}',
+        '\u{2900}'..='\u{2BFF}',
+    ];
+
+    /// Whether an identifier may start with `character`: an ASCII letter, or
+    /// any other non-ASCII character that is no math operator, as `isalpha`
+    /// classes every byte from 128 on as a letter: `x`, `α`.
+    pub fn starts_identifier(character: char) -> bool {
+        character.is_ascii_alphabetic()
+            || !character.is_ascii()
+                && !Self::MATH_OPERATOR_RANGES
+                    .iter()
+                    .any(|operators| operators.contains(&character))
+    }
+
+    /// Whether an identifier may continue with `character`: what may start
+    /// one, a digit or a mark, as in `x2` and `x'`.
+    pub fn continues_identifier(character: char) -> bool {
+        Self::starts_identifier(character)
+            || character.is_ascii_digit()
+            || Self::IDENTIFIER_MARKS.contains(&character)
+    }
+
+    /// Whether `name` is one identifier: `x'`, `α2` and `a$b`, but not `2x`,
+    /// `x_1`, whose `_` is an operator, or `x×y`.
+    pub fn is_identifier(name: &str) -> bool {
+        let mut characters = name.chars();
+        characters.next().is_some_and(Self::starts_identifier)
+            && characters.all(Self::continues_identifier)
+    }
 
     /// The character besides letters and digits that a string naming an
     /// `Inputs` or `Outputs` item may hold: `"f'"`.

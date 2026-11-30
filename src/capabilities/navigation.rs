@@ -892,17 +892,6 @@ fn binding_reference_ranges(document: &DocumentSnapshot, name: &str) -> Vec<Text
         .collect()
 }
 
-/// Whether `name` is a valid M2 identifier (a letter followed by letters and
-/// digits). A rename target failing this would silently produce unparsable
-/// code, so the rename request must reject it instead of editing.
-pub fn is_valid_m2_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic())
-        && chars.all(|ch| ch.is_ascii_alphanumeric())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,15 +916,6 @@ mod tests {
     /// The library of a machine without Macaulay2 sources.
     fn sourceless_library(registry: &ObjectRegistry) -> LibraryIndex {
         LibraryIndex::new(SourceResolver::default(), registry.clone())
-    }
-
-    #[test]
-    fn m2_identifier_validation_accepts_plain_identifiers_only() {
-        assert!(is_valid_m2_identifier("foo"));
-        assert!(is_valid_m2_identifier("foo42"));
-        assert!(!is_valid_m2_identifier("42foo"));
-        assert!(!is_valid_m2_identifier("a b"));
-        assert!(!is_valid_m2_identifier(""));
     }
 
     #[test]

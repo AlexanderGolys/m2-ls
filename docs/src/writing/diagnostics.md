@@ -254,7 +254,8 @@ editors show as a clickable note.
 `S08` checks that type names use PascalCase or uppercase. Function and local names are free, since rings, modules and
 other mathematical objects keep the names their notation gives them. Function
 parameters, ring generators and ordinary global values are also outside this
-check. Leading underscores are allowed.
+check. Leading underscores are allowed, and so are the primes and `$` that
+Macaulay2 lets a name continue with: `Token'` is PascalCase.
 
 ```m2
 convert = §parameter.declaration|T§ -> §parameter.declaration|value§ -> new §parameter|T§ from §parameter|value§
