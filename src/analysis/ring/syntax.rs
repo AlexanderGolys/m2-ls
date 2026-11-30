@@ -138,16 +138,14 @@ impl RingSyntax {
             if matches!(element, Expr::Option(_)) {
                 if let Some(variables) = Self::option(element, "Variables") {
                     if let Expr::Literal(Literal::Integer(integer)) = variables {
-                        let indices = integer
-                            .text()
-                            .parse::<i64>()
-                            .ok()
-                            .filter(|count| *count > 0)
-                            .map(|count| IndexSelection::Range {
+                        let indices = integer.text().parse::<i64>().map_or(
+                            IndexSelection::Unknown,
+                            |count| IndexSelection::Range {
                                 start: IndexKey::Integer(0),
-                                end: IndexKey::Integer(count - 1),
-                                exclusive: false,
-                            });
+                                end: IndexKey::Integer(count),
+                                exclusive: true,
+                            },
+                        );
                         Self::push(
                             &mut specs,
                             GeneratorSpec {
@@ -156,7 +154,7 @@ impl RingSyntax {
                                         base.clone().unwrap_or_else(|| "p".to_owned()),
                                     ),
                                     kind: RingGeneratorKind::IndexedTable,
-                                    indices,
+                                    indices: Some(indices),
                                 },
                                 anchor: GeneratorAnchor::Expression(variables),
                             },
@@ -238,8 +236,10 @@ impl RingSyntax {
                         generator: RingGenerator {
                             name: ObjectName::new(symbol.text()),
                             kind: RingGeneratorKind::IndexedTable,
-                            indices: IndexKey::from_expression(index, bare)
-                                .map(IndexSelection::Exact),
+                            indices: Some(
+                                IndexKey::from_expression(index, bare)
+                                    .map_or(IndexSelection::Unknown, IndexSelection::Exact),
+                            ),
                         },
                         anchor: GeneratorAnchor::Symbol(symbol),
                     },
@@ -256,16 +256,18 @@ impl RingSyntax {
             {
                 let indices = IndexKey::from_expression(start, bare)
                     .zip(IndexKey::from_expression(end, bare))
-                    .map(|(start, end)| IndexSelection::Range {
-                        start,
-                        end,
-                        exclusive: parts.operator == "..<",
+                    .map_or(IndexSelection::Unknown, |(start, end)| {
+                        IndexSelection::Range {
+                            start,
+                            end,
+                            exclusive: parts.operator == "..<",
+                        }
                     });
                 (
                     Self::name(left),
                     Self::name(right),
                     RingGeneratorKind::IndexedTable,
-                    indices,
+                    Some(indices),
                 )
             } else {
                 (

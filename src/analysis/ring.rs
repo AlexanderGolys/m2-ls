@@ -72,7 +72,8 @@ pub struct RingGenerator {
     name: ObjectName,
     /// Semantic or presentation category of this item.
     kind: RingGeneratorKind,
-    /// Known index selection, absent when no indexed selection was specified.
+    /// The indices of an indexed family, [`IndexSelection::Unknown`] when
+    /// the constructor computes them; absent for a plain name.
     indices: Option<IndexSelection>,
 }
 
@@ -311,8 +312,9 @@ enum IndexSelection {
         /// Whether the upper endpoint is excluded from the selection.
         exclusive: bool,
     },
-    /// An index known only at run time, the `i` of `x_i = i` in a loop: it
-    /// may be any index, so it never certainly contains one.
+    /// Indices known only at run time: the `i` of `x_i = i` in a loop, or
+    /// the range `x_0 .. x_n` of a ring constructor whose `n` is a parameter.
+    /// It may be any index, so it never certainly contains one.
     Unknown,
 }
 
