@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A call's result hint is its type alone, as any value's is: `f x` reads
+  `T`, no longer `-> T`.
+
 ## 2.12.0 - 2026-12-12
 
 - `~/.m2-ls/M2LS.toml` is no longer read: settings for every project come

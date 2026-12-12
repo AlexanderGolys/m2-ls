@@ -7,14 +7,14 @@ off the code.
 ```m2
 R = §type.readonly|QQ§[§variable.declaration.algebraic|x§, §variable.declaration.algebraic|y§]                     -- R: PolynomialRing   x: R   y: R
 area = §function.readonly|method§()                  -- area: MethodFunction
-area §typeParameter.readonly|Matrix§ := §parameter.declaration|m§ -> §method.readonly|rank§ §parameter|m§       --                       -> ZZ
+area §typeParameter.readonly|Matrix§ := §parameter.declaration|m§ -> §method.readonly|rank§ §parameter|m§       --                          ZZ
 G = §method.readonly|gb§ §method.readonly|ideal§(§variable.algebraic|x§^2, §variable.algebraic|y§)             -- G: GroebnerBasis
 f = §modifier|symbol§ §enumMember|g§                     -- f: Symbol
 x = if §variable|ready§ then 1 else 2       -- x: ZZ
 ```
 
 Ring generators get the ring they belong to, with return hints enabled, a function shows what it returns
-after its last expression (`-> ZZ`), and a binding is annotated where it is
+after its last expression (`ZZ`), and a binding is annotated where it is
 first assigned or where its type changes — not on every reassignment.
 
 Constructors preserve the requested type. In `new Span from Thing := (t,x) ->
@@ -39,9 +39,6 @@ Types are printed as compactly as their certainty allows:
 `↑List`
 : Some subtype of `List` — maybe `List` itself, maybe a `VerticalList` —
   without claiming which.
-
-`-> T`
-: The result of a call or of a function's final expression.
 
 A literal has an exact type; a call through a method function with several
 installations often only has a range. The notation shows that uncertainty
@@ -151,5 +148,8 @@ lists every field's type, default, and interaction.
   additional type annotation on its uses.
 - A value's type is shown once when several enabled positions describe the
   same value.
+- A call's result is labeled with its type alone, like any other value: `f x`
+  reads `T`, not `-> T`. Where the hints of a call and of its last argument
+  meet, the argument's comes first.
 - The editor decides whether hints are visible at all. In Neovim, run
   `:lua vim.lsp.inlay_hint.enable(true)`.

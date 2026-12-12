@@ -6,6 +6,7 @@
 //! says. Of the places giving the type of the same value, such as an
 //! assignment, the cell it ends and the line it ends, only one is shown.
 
+use std::cmp::Reverse;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
@@ -35,8 +36,6 @@ use crate::syntax::{
 use crate::typesystem::{InferredType, TypeRole};
 use crate::util::TextRangeExt;
 
-/// What a call-result hint starts with, before the type the call returns.
-const CALL_RESULT_PREFIX: &str = "-> ";
 /// The type of `null`: Macaulay2 prints nothing for a cell of this value.
 const NOTHING_TYPE: &str = "Nothing";
 
@@ -77,13 +76,15 @@ struct PlacedHint {
 
 impl PlacedHint {
     /// The hints of `placed`, one for each value: the one of the earliest
-    /// source, so the same type is not shown twice.
+    /// source, so the same type is not shown twice. Hints at one position
+    /// come innermost value first, as the type of `x` before that of `f x`,
+    /// and the hints of no value before both.
     fn one_per_value(placed: Vec<Self>) -> Vec<InlayHint> {
         let mut kept = BTreeMap::<(Position, Position), Self>::new();
         let mut hints = Vec::new();
         for hint in placed {
             let Some(value) = hint.value else {
-                hints.push(hint.hint);
+                hints.push(hint);
                 continue;
             };
             match kept.entry((value.start, value.end)) {
@@ -97,8 +98,19 @@ impl PlacedHint {
                 }
             }
         }
-        hints.extend(kept.into_values().map(|placed| placed.hint));
-        hints
+        hints.extend(kept.into_values());
+        hints.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
+        hints.into_iter().map(|placed| placed.hint).collect()
+    }
+
+    /// Where `self` goes among the hints of one response: by position, then
+    /// enclosing values after the values they contain.
+    fn order_key(&self) -> (Position, Option<Reverse<Position>>, &str) {
+        (
+            self.hint.position,
+            self.value.map(|value| Reverse(value.start)),
+            label_text(&self.hint.label),
+        )
     }
 
     /// Whether `self` is kept over `other`, a hint of the same value.
@@ -110,7 +122,7 @@ impl PlacedHint {
 /// Where the hint of a value sits, and how it reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HintPlacement {
-    /// Right after the value: its type, or `-> T` for a call's result.
+    /// Right after the value.
     AfterValue,
     /// At this position, the end of the line the value ends on.
     LineEnd(Position),
@@ -150,20 +162,6 @@ pub fn inlay_hints_response(
     let mut hints = PlacedHint::one_per_value(
         HintContext::new(document, knowledge, options, range).placed_hints(),
     );
-    hints.sort_by(|left, right| {
-        (
-            left.position.line,
-            left.position.character,
-            hint_order(&left.label),
-            label_text(&left.label),
-        )
-            .cmp(&(
-                right.position.line,
-                right.position.character,
-                hint_order(&right.label),
-                label_text(&right.label),
-            ))
-    });
     hints.dedup_by(|left, right| {
         left.position == right.position
             && left.kind == right.kind
@@ -210,11 +208,6 @@ struct HintContext<'request, 'a> {
     /// The values assigned to names that state their own type, other than
     /// functions: nothing in them gets a hint.
     opaque_self_describing_values: Vec<TextRange>,
-}
-
-/// Ordering key used to place related hints consistently at one position.
-fn hint_order(label: &InlayHintLabel) -> bool {
-    label_text(label).starts_with(CALL_RESULT_PREFIX)
 }
 
 /// The syntax facts of a document that decide where hints go, collected in
@@ -581,7 +574,7 @@ impl<'request, 'a> HintContext<'request, 'a> {
             } else {
                 source
             },
-            hint: self.type_hint(position, expression_label(value, type_name)),
+            hint: self.type_hint(position, type_name),
         })
     }
 
@@ -1037,7 +1030,7 @@ impl<'request, 'a> HintContext<'request, 'a> {
                 Some(PlacedHint {
                     value: self.document.range_for_syntax(described_value(value)),
                     source: HintSource::Return,
-                    hint: self.type_hint(value_range.end, expression_label(value, type_name)),
+                    hint: self.type_hint(value_range.end, type_name),
                 })
             })
             .collect()
@@ -1323,16 +1316,6 @@ fn inlay_type_label(type_name: String) -> String {
     }
 }
 
-/// The hint label of `type_name`, the type of `expression`: a call result
-/// reads `-> T`.
-fn expression_label(expression: &Expr, type_name: String) -> String {
-    if is_application(expression) {
-        format!("{CALL_RESULT_PREFIX}{type_name}")
-    } else {
-        type_name
-    }
-}
-
 /// The expression whose value `value` evaluates to as written: through an
 /// assignment `x = v` or `x := v` the value `v` it assigns, and through
 /// parentheses `(v)` the value `v` they hold. Hints of the same described
@@ -1554,7 +1537,7 @@ mod tests {
                 }
             ),
             [
-                placed(pos!(1, 35), "-> Boolean"),
+                placed(pos!(1, 35), "Boolean"),
                 placed(pos!(2, 17), "ZZ"),
                 placed(pos!(7, 3), "ZZ"),
             ]
@@ -1599,8 +1582,8 @@ mod tests {
         assert_eq!(
             library_hints(source, &calls),
             [
-                placed(pos!(0, 15), "-> Boolean"),
-                placed(pos!(1, 19), "-> Boolean"),
+                placed(pos!(0, 15), "Boolean"),
+                placed(pos!(1, 19), "Boolean"),
             ]
         );
         let hidden = InlayHintSettings {
@@ -1645,11 +1628,11 @@ mod tests {
 
         assert_eq!(
             library_hints("print 3\n", &marked),
-            [placed(pos!(0, 7), "-> ↑Thing")]
+            [placed(pos!(0, 7), "↑Thing")]
         );
         assert_eq!(
             library_hints("print 3\n", &unmarked),
-            [placed(pos!(0, 7), "-> Thing")]
+            [placed(pos!(0, 7), "Thing")]
         );
     }
 
@@ -1673,9 +1656,9 @@ mod tests {
                 }
             ),
             [
-                placed(pos!(0, 15), "-> Boolean"),
-                placed(pos!(1, 15), "-> Boolean"),
-                placed(pos!(3, 9), "-> Boolean"),
+                placed(pos!(0, 15), "Boolean"),
+                placed(pos!(1, 15), "Boolean"),
+                placed(pos!(3, 9), "Boolean"),
             ]
         );
     }
@@ -1690,7 +1673,7 @@ mod tests {
 
         assert_eq!(
             library_hints(source, &options),
-            [placed(pos!(1, 15), "-> Boolean")]
+            [placed(pos!(1, 15), "Boolean")]
         );
     }
 
@@ -1740,7 +1723,7 @@ mod tests {
         );
         assert_eq!(
             library_hints("x = instance(3, ZZ)\n", &everywhere_it_ends),
-            [placed(pos!(0, 19), "-> Boolean")]
+            [placed(pos!(0, 19), "Boolean")]
         );
         // A ring's presentation is one value, not a function's type.
         assert_eq!(
@@ -1749,14 +1732,14 @@ mod tests {
                 &everywhere_it_ends
             ),
             [
-                placed(pos!(0, 9), "-> PolynomialRing"),
-                placed(pos!(1, 27), "-> PolynomialRing"),
+                placed(pos!(0, 9), "PolynomialRing"),
+                placed(pos!(1, 27), "PolynomialRing"),
             ]
         );
         // The cell's hint stands for the line end past its `;`.
         assert_eq!(
             library_hints("isPrime 7;\n", &everywhere_it_ends),
-            [placed(pos!(0, 9), "-> Boolean")]
+            [placed(pos!(0, 9), "Boolean")]
         );
     }
 
@@ -1867,7 +1850,7 @@ mod tests {
         // The call inside is not excluded, nor its argument's hint.
         assert_eq!(
             library_hints("instance(isPrime(7), ZZ)\n", &options),
-            [placed(pos!(0, 17), "ZZ"), placed(pos!(0, 19), "-> Boolean")]
+            [placed(pos!(0, 17), "ZZ"), placed(pos!(0, 19), "Boolean")]
         );
     }
 

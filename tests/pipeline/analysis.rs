@@ -3429,7 +3429,7 @@ async fn expression_type_hints_follow_typechecker_substitutions() {
     let hints = inlay_hints(&mut session).await;
     let list_positions = hints
         .iter()
-        .filter(|hint| hint["label"] == "-> ↑List")
+        .filter(|hint| hint["label"] == "↑List")
         .map(|hint| {
             hint["position"]["character"]
                 .as_u64()
@@ -3496,7 +3496,7 @@ async fn inferred_subsets_are_reduced_with_source_type_edges() {
     assert!(
         hints
             .iter()
-            .any(|(line, label)| *line == 3 && label == "-> TokenStream"),
+            .any(|(line, label)| *line == 3 && label == "TokenStream"),
         "fixture did not infer the source codomain: {hints:?}"
     );
     assert!(
@@ -3542,7 +3542,7 @@ async fn call_hints_replace_parameter_names_with_types_and_codomains() {
         .filter(|hint| hint["position"] == json!({"line": 3, "character": 10}))
         .map(|hint| hint["label"].as_str().expect("hint label"))
         .collect::<Vec<_>>();
-    assert_eq!(terminal_labels, ["ZZ", "-> ↑List"]);
+    assert_eq!(terminal_labels, ["ZZ", "↑List"]);
 
     session.shutdown().await;
 }
@@ -3566,13 +3566,13 @@ async fn lambda_bodies_keep_intermediate_and_return_type_hints() {
     assert!(
         hints
             .iter()
-            .any(|(line, label)| *line == 2 && label.as_str() == "-> ↑List"),
+            .any(|(line, label)| *line == 2 && label.as_str() == "↑List"),
         "semicolon hid a call codomain inside a lambda: {hints:?}"
     );
     assert!(
         hints
             .iter()
-            .any(|(line, label)| *line == 3 && label.as_str() == "-> ↑List"),
+            .any(|(line, label)| *line == 3 && label.as_str() == "↑List"),
         "missing lambda return type: {hints:?}"
     );
     assert!(hints.iter().all(|(_, label)| label != "Nothing"));
@@ -3620,11 +3620,11 @@ async fn lambda_return_values_receive_nontrivial_type_hints() {
         type_hints,
         [
             // Each returns what its final call does.
-            (0, "-> ↑List".into()),
+            (0, "↑List".into()),
             (1, "↑Thing".into()),
-            (1, "-> ↑List".into()),
-            (2, "-> ↑List".into()),
-            (4, "-> ↑List".into()),
+            (1, "↑List".into()),
+            (2, "↑List".into()),
+            (4, "↑List".into()),
         ]
     );
 
