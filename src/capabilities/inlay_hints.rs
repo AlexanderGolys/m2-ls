@@ -763,8 +763,8 @@ impl<'request, 'a> HintContext<'request, 'a> {
             Expr::Postfix(postfix) => vec![postfix.expr.as_ref()],
             _ => return Vec::new(),
         };
-        let facts = CallStaticFacts {
-            argument_types: operands
+        let facts = CallStaticFacts::operands(
+            operands
                 .iter()
                 .map(|operand| {
                     self.inferred_type(operand)
@@ -772,8 +772,7 @@ impl<'request, 'a> HintContext<'request, 'a> {
                         .unwrap_or_else(InferredType::unknown)
                 })
                 .collect(),
-            literal_options: Vec::new(),
-        };
+        );
         let analysis = self.document.analysis();
         let view = self.knowledge.at(range.start);
         let installations = analysis.operator_call_installations(

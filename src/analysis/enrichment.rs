@@ -39,27 +39,17 @@ impl Analysis {
     /// installations share may have the class any of them gives it.
     fn enrich_lambda(&mut self, lambda: &ExprFunction, source: &(impl SourceNavigation + ?Sized)) {
         let parameters = lambda.bound_symbols();
-        // `new` passes the requested type object, not an instance of it.
-        let receives_type = self
-            .installation_receiving_arguments(lambda, source)
-            .is_some_and(|installation| {
-                installation.method.head.name().name()
-                    == <m2_syn::Token![new] as m2_syn::Token>::SPELLING
-            });
-        let domains = self.argument_lambda_domains(lambda, source);
-        let parameter_types = (!domains.is_empty()
-            && domains
+        let installed = self.argument_lambda_classes(lambda, source);
+        let parameter_types = (!installed.is_empty()
+            && installed
                 .iter()
-                .all(|domain| domain.len() == parameters.len()))
+                .all(|classes| classes.len() == parameters.len()))
         .then(|| {
             (0..parameters.len())
                 .map(|index| {
-                    if receives_type && index == 0 {
-                        return InferredType::upward_from_id(TypeRole::Type.object_name());
-                    }
-                    domains
+                    installed
                         .iter()
-                        .map(|domain| InferredType::upward_from_id(domain[index].clone()))
+                        .map(|classes| classes[index].clone())
                         .reduce(|types, class| types | class)
                         .expect("a lambda with domains has one")
                 })
@@ -397,6 +387,7 @@ impl Analysis {
                 installations: Vec::new(),
                 dispatch: None,
                 runtime_class: Some(declaration.runtime_class()),
+                dispatch_keys: declaration.dispatch_keys(),
                 indexed_callable: None,
                 kind: LocalFunctionKind::Method(declaration.options()),
                 declared_options: declaration.declared_options(),
@@ -407,6 +398,7 @@ impl Analysis {
                 typical_value: None,
                 installations: Vec::new(),
                 runtime_class: None,
+                dispatch_keys: DispatchKeys::default(),
                 indexed_callable: None,
                 dispatch: Some(lambda.dispatch()),
                 kind: LocalFunctionKind::Plain,
@@ -420,6 +412,7 @@ impl Analysis {
                 typical_value: None,
                 installations: Vec::new(),
                 runtime_class: None,
+                dispatch_keys: DispatchKeys::default(),
                 indexed_callable: None,
                 dispatch: None,
                 kind: LocalFunctionKind::Plain,
@@ -479,6 +472,7 @@ impl Analysis {
             ]
             .into_iter()
             .find(|role| knowledge.has_type_role(&record.class, *role)),
+            dispatch_keys: DispatchKeys::default(),
             indexed_callable: Some(record.name.clone()),
             kind: match callable.kind {
                 CallableKind::MethodFunction => {

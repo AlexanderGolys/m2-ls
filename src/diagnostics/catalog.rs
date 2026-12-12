@@ -765,20 +765,44 @@ BINARY_METHOD_OPTIONS {
         severity: ERROR,
     }
 
-    /// An installation of three or more types on a `Binary => true` method.
-    /// A binary method folds a longer call pairwise from the left, so
-    /// `f(a, b, c)` runs `f(f(a, b), c)` and every lookup asks for a method
-    /// of one or two types: the installation is stored but never called.
-    /// Install the two-type method, which longer calls fold through.
+    /// An installation of more types than the calls of its method function
+    /// ever look up: the installation is stored but never called. A method
+    /// with a single `Dispatch => Thing` or `Dispatch => Type` takes one
+    /// argument, so `f(a, b)` passes it the one sequence `(a, b)`; give
+    /// `Dispatch` as a list, which spreads the arguments. A `Binary => true`
+    /// method folds a longer call pairwise from the left, so `f(a, b, c)` runs
+    /// `f(f(a, b), c)`; install the two-type method, which longer calls fold
+    /// through.
+    ///
+    /// ```m2
+    /// first2 = method(Dispatch => Thing)
+    /// first2(ZZ, ZZ) := (a, b) -> a
+    /// ```
     ///
     /// ```m2
     /// join3 = method(Binary => true)
     /// join3(ZZ, ZZ, ZZ) := (a, b, c) -> a + b + c
     /// ```
-BINARY_METHOD_ARITY {
+METHOD_LOOKUP_ARITY {
         code: "E31",
-        name: "binary-method-arity",
+        name: "method-lookup-arity",
         severity: WARNING,
+    }
+
+    /// A method call passing something other than a type where the
+    /// method's `Dispatch` declares `Type`: the method looks that argument up
+    /// by itself rather than by its class, so Macaulay2 requires a type there
+    /// and refuses the call before any lookup.
+    ///
+    /// ```m2
+    /// g = method(Dispatch => {Type})
+    /// g(ZZ, ZZ) := (T, n) -> n
+    /// g(1, 1)
+    /// ```
+DISPATCH_ARGUMENT_NOT_TYPE {
+        code: "E32",
+        name: "dispatch-argument-not-type",
+        severity: ERROR,
     }
 
     /// A sum, difference or product of matrices whose dimensions the program

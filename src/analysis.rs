@@ -186,6 +186,83 @@ pub enum Dispatch {
     Fixed(usize),
 }
 
+/// What a method function looks its method up by, for one argument: the
+/// argument's class, as `Dispatch => Thing` declares, or the argument
+/// itself, which must then be a type, as `Dispatch => Type` declares.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DispatchKey {
+    /// `class x`: `f 1` looks up the method installed on `ZZ`.
+    #[default]
+    Class,
+    /// `x` itself: `f ZZ` looks up the method installed on `ZZ`, `f 1` fails.
+    Itself,
+}
+
+/// The [`DispatchKey`] of every argument of a method function, as its
+/// `Dispatch` option declares them: a list keys its arguments in order and
+/// the arguments past it by class, a single key keys the one argument.
+///
+/// `method(Dispatch => {Type})` makes `h(ZZ, 1)` look up `h(ZZ, ZZ)`: `ZZ`
+/// by itself, `1` by its class. `method(Dispatch => Type)` makes `g RR` look
+/// up `g RR`, where `method()` would look up `g InexactFieldFamily`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DispatchKeys {
+    /// Keys of the leading arguments, in order.
+    listed: Vec<DispatchKey>,
+    /// Key of every argument past [`Self::listed`].
+    rest: DispatchKey,
+}
+
+impl DispatchKey {
+    /// The key a `Dispatch` entry naming `class` declares: `Thing` or `Type`.
+    pub fn declared_by(class: &str) -> Option<Self> {
+        if class == TypeRole::Thing.object_name().name() {
+            Some(Self::Class)
+        } else if class == TypeRole::Type.object_name().name() {
+            Some(Self::Itself)
+        } else {
+            None
+        }
+    }
+}
+
+impl DispatchKeys {
+    /// Keys `listed` arguments in order and the rest by class.
+    pub fn listed(listed: Vec<DispatchKey>) -> Self {
+        Self {
+            listed,
+            rest: DispatchKey::Class,
+        }
+    }
+
+    /// Keys every argument alike.
+    pub fn uniform(key: DispatchKey) -> Self {
+        Self {
+            listed: Vec::new(),
+            rest: key,
+        }
+    }
+
+    /// The key of the argument at `index`.
+    pub fn of(&self, index: usize) -> DispatchKey {
+        self.listed.get(index).copied().unwrap_or(self.rest)
+    }
+
+    /// The types method lookup searches for a call's arguments: an
+    /// argument's class, or the type an argument keyed by itself names. Such
+    /// an argument naming no type statically is looked up by an unknown type.
+    pub fn lookup_types(&self, facts: &CallStaticFacts) -> Vec<InferredType> {
+        (0..facts.argument_types.len())
+            .map(|index| match self.of(index) {
+                DispatchKey::Class => facts.argument_types[index].clone(),
+                DispatchKey::Itself => facts.named_types[index]
+                    .clone()
+                    .unwrap_or_else(InferredType::unknown),
+            })
+            .collect()
+    }
+}
+
 /// A characterized assignment that installs one named [`Method`].
 ///
 /// It is produced once during analysis and consumed by every capability instead
@@ -490,6 +567,8 @@ pub struct FunctionInfo {
     pub dispatch: Option<Dispatch>,
     /// Recognized runtime class controlling callable behavior.
     runtime_class: Option<TypeRole>,
+    /// What a method function looks each argument up by.
+    pub dispatch_keys: DispatchKeys,
     /// Catalog callable whose behavior this source value follows.
     indexed_callable: Option<ObjectName>,
     /// Semantic or presentation category of this item.
@@ -548,8 +627,23 @@ impl MethodOptionSlot {
 pub struct CallStaticFacts {
     /// Inferred types of the arguments supplied at the call site.
     pub argument_types: Vec<InferredType>,
+    /// For each argument, the type it names, exactly, when it is written as
+    /// a type's name: `ZZ` names `ZZ`, whose class is `Ring`.
+    pub named_types: Vec<Option<InferredType>>,
     /// Option assignments whose keys and values can be recognized statically.
     pub literal_options: Vec<LiteralOption>,
+}
+
+impl CallStaticFacts {
+    /// The facts of an operator application: its operands' types, none of
+    /// them named, and no options.
+    pub fn operands(argument_types: Vec<InferredType>) -> Self {
+        Self {
+            named_types: vec![None; argument_types.len()],
+            argument_types,
+            literal_options: Vec::new(),
+        }
+    }
 }
 
 /// Installed signatures classified by the typechecker's dispatch-range result.
@@ -724,9 +818,10 @@ struct SemanticRegistry {
     /// Installations by the lambda receiving their arguments,
     /// whose parameters take the installation's domain types.
     installations_by_argument_lambda: HashMap<SourceRangeKey, MethodInstallationId>,
-    /// Every domain installed on each argument lambda: one, or several when
-    /// chained installations share it, as `f ZZ := f QQ := x -> …`.
-    argument_lambda_domains: HashMap<SourceRangeKey, Vec<Vec<ObjectName>>>,
+    /// The classes each installation on an argument lambda gives its
+    /// arguments: one installation's, or several when chained installations
+    /// share it, as `f ZZ := f QQ := x -> …`.
+    argument_lambda_classes: HashMap<SourceRangeKey, Vec<Vec<InferredType>>>,
     /// Names written other than by `=` and `:=`: by a compound assignment
     /// `x += …`, or named in the target of `<-`.
     rewritten_names: HashSet<ObjectName>,
@@ -1425,29 +1520,39 @@ impl Analysis {
                 .is_some_and(|record| record.type_info().is_some())
     }
 
-    /// Whether `name` at `position` names a `Binary => true` method function:
-    /// a source declaration, a value inferred to be one, or a library method.
-    pub fn is_binary_method_function(
+    /// The runtime class of the method function `name` names at `position`
+    /// when it is one whose calls shape lookup: a `MethodFunctionSingle`,
+    /// which looks up one type, or a `MethodFunctionBinary`, which folds its
+    /// arguments pairwise. The function is a source declaration, a value
+    /// inferred to be one, or a library method.
+    pub fn lookup_shaping_class(
         &self,
         name: &str,
         position: Position,
         knowledge: &(impl TypeKnowledge + ?Sized),
-    ) -> bool {
-        let binary =
-            |class: &ObjectName| knowledge.has_type_role(class, TypeRole::MethodFunctionBinary);
+    ) -> Option<TypeRole> {
+        const SHAPING: [TypeRole; 2] = [
+            TypeRole::MethodFunctionSingle,
+            TypeRole::MethodFunctionBinary,
+        ];
+        let shaping = |class: &ObjectName| {
+            SHAPING
+                .into_iter()
+                .find(|role| knowledge.has_type_role(class, *role))
+        };
         match self.get_binding_at(name, position) {
             Some(binding) => match self.function_for_binding(binding) {
-                Some(function) => function.is_binary_method(),
+                Some(function) => function.runtime_class.filter(|role| SHAPING.contains(role)),
                 None => binding
                     .state
                     .inferred_type
                     .as_ref()
                     .and_then(InferredType::single)
-                    .is_some_and(binary),
+                    .and_then(shaping),
             },
             None => knowledge
                 .get_record(&ObjectName::new(name))
-                .is_some_and(|record| binary(&record.class)),
+                .and_then(|record| shaping(&record.class)),
         }
     }
 
@@ -1715,7 +1820,7 @@ impl Analysis {
         TypeChecker::new(self, knowledge)
             .local_call_candidate_installation_ids(
                 function,
-                &facts.argument_types,
+                &function.dispatch_keys.lookup_types(&facts),
                 position,
                 knowledge,
             )
@@ -1847,6 +1952,7 @@ impl Analysis {
                         installations: Vec::new(),
                         dispatch: None,
                         runtime_class: None,
+                        dispatch_keys: DispatchKeys::default(),
                         indexed_callable: None,
                         kind: LocalFunctionKind::Plain,
                         declared_options: None,

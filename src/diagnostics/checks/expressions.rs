@@ -256,6 +256,7 @@ impl<'a> ExpressionChecks<'a, '_> {
         if let Some(call) = call {
             self.call_arity(call, &knowledge);
             self.call_domain(call, &knowledge);
+            self.dispatch_argument_type(call, &knowledge);
             self.call_options(call, &knowledge);
             self.binary_method_declaration(call);
             for entry in call.right.arguments().into_iter().flatten() {
@@ -1504,6 +1505,33 @@ impl<'a> ExpressionChecks<'a, '_> {
                     .map(|argument| argument.label().unwrap_or_else(|| "unknown".into()))
                     .collect::<Vec<_>>()
                     .join(", ")
+            ),
+        );
+    }
+
+    /// A call passing a method function something other than a type where
+    /// its `Dispatch` declares `Type`, so the argument itself is looked up.
+    fn dispatch_argument_type(&mut self, call: &ExprBinary, knowledge: &ObjectRegistryView<'_>) {
+        let Some((index, argument)) = TypeChecker::new(self.context.analysis, knowledge)
+            .non_type_dispatch_argument(call, self.context.source, knowledge)
+        else {
+            return;
+        };
+        let name = call
+            .left
+            .symbol_name()
+            .expect("a dispatching call names its method");
+        self.spawn(
+            &catalog::DISPATCH_ARGUMENT_NOT_TYPE,
+            call,
+            format!(
+                "`{name}` looks argument {} up by itself, as its `Dispatch` declares `Type` for \
+                 it, so it must be a type, but it is {}: Macaulay2 refuses the call. Pass a \
+                 type, or declare `Thing` for this argument to look it up by its class",
+                index + 1,
+                argument
+                    .label()
+                    .map_or_else(|| "no type".into(), |class| format!("a `{class}`")),
             ),
         );
     }

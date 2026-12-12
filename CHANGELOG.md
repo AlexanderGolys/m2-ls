@@ -10,9 +10,19 @@
   a binary method ignores, or with `Dispatch => Type` turns into lookup of
   the arguments as types themselves. E30 `binary-method-options` reports
   `Options`, with which Macaulay2 spreads a single `Array` argument into the
-  call's arguments. E31 `binary-method-arity` warns of an installation of
-  three or more types, which the pairwise fold of a binary method never
-  looks up.
+  call's arguments.
+
+- `Dispatch` is followed when calls are checked. An argument declared `Type`
+  is looked up as the type it names rather than by its class, so `g RR` of
+  `g = method(Dispatch => Type)` reaches `g RR`, and `h(ZZ, 1)` of
+  `h = method(Dispatch => {Type})` reaches `h(ZZ, ZZ)`; the installed
+  function's parameter is a type, not an instance of one. E32
+  `dispatch-argument-not-type` reports a call passing anything else there,
+  `h(1, 1)`, which Macaulay2 refuses. E31 `method-lookup-arity` warns of an
+  installation of more types than a method's calls look up: two or more on
+  a single-argument method, `Dispatch => Thing` or `Type`, which takes the
+  one sequence `(a, b)`, and three or more on a binary method, whose
+  pairwise fold never looks them up.
 
 ## 2.12.1 - 2026-12-12
 

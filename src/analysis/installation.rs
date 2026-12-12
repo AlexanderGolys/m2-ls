@@ -211,6 +211,26 @@ impl<'ast> MethodDeclaration<'ast> {
     pub(super) fn runtime_class(self) -> TypeRole {
         self.call.method_class().unwrap_or(TypeRole::MethodFunction)
     }
+
+    /// What the created method function looks each argument up by. A binary
+    /// method is left keyed by class, whatever its `Dispatch`: `E29` reports
+    /// the option, and with `Type` Macaulay2 cannot call the method at all.
+    pub(super) fn dispatch_keys(self) -> DispatchKeys {
+        let key = |value: &Expr| value.symbol_name().and_then(DispatchKey::declared_by);
+        let keys = match self.option(MethodDeclarationOption::Dispatch) {
+            _ if self.call.is_binary_method_constructor() => None,
+            Some(list @ Expr::List(_)) => list.collection_elements().and_then(|elements| {
+                elements
+                    .into_iter()
+                    .map(|element| key(element?))
+                    .collect::<Option<Vec<_>>>()
+                    .map(DispatchKeys::listed)
+            }),
+            Some(single) => key(single).map(DispatchKeys::uniform),
+            None => None,
+        };
+        keys.unwrap_or_default()
+    }
 }
 
 impl OptionDeclaration {
@@ -313,18 +333,18 @@ impl Operator {
 }
 
 impl Analysis {
-    /// The domains of the installations whose arguments `lambda` receives:
-    /// several when chained installations share it.
-    pub(super) fn argument_lambda_domains(
+    /// The classes the installations whose arguments `lambda` receives give
+    /// those arguments: several when chained installations share it.
+    pub(super) fn argument_lambda_classes(
         &self,
         lambda: &ExprFunction,
         source: &(impl SourceNavigation + ?Sized),
-    ) -> &[Vec<ObjectName>] {
+    ) -> &[Vec<InferredType>] {
         source
             .range_for_syntax(lambda)
             .and_then(|range| {
                 self.registry
-                    .argument_lambda_domains
+                    .argument_lambda_classes
                     .get(&source_range_key(range))
             })
             .map_or(&[], Vec::as_slice)
@@ -733,11 +753,12 @@ impl Analysis {
             self.registry
                 .installations_by_argument_lambda
                 .insert(lambda, installation.id);
+            let classes = self.argument_classes(&installation);
             self.registry
-                .argument_lambda_domains
+                .argument_lambda_classes
                 .entry(lambda)
                 .or_default()
-                .push(installation.method.domain.clone());
+                .push(classes);
         }
 
         for (range, role) in method_type_spans {
@@ -751,6 +772,32 @@ impl Analysis {
             self.deduce_installation_codomain(id, lambda, position, source, knowledge);
         }
         Some(id)
+    }
+
+    /// The classes the method `installation` installs gives the arguments it
+    /// receives: instances of its domain types, or types for an argument it
+    /// is looked up by itself, as `g RR` of `g = method(Dispatch => Type)`
+    /// passes `RR`, and `new T` passes `T`.
+    fn argument_classes(&self, installation: &MethodInstallation) -> Vec<InferredType> {
+        let keys = match &installation.method.head {
+            MethodHead::Function(name) => self
+                .function_at(name.name(), installation.span.start)
+                .map(|function| function.dispatch_keys.clone())
+                .unwrap_or_default(),
+            MethodHead::Operator(operator) if operator.token.name() == <Token![new]>::SPELLING => {
+                DispatchKeys::listed(vec![DispatchKey::Itself])
+            }
+            MethodHead::Operator(_) => DispatchKeys::default(),
+        };
+        let domain = &installation.method.domain;
+        (0..domain.len())
+            .map(|index| {
+                InferredType::upward_from_id(match keys.of(index) {
+                    DispatchKey::Class => domain[index].clone(),
+                    DispatchKey::Itself => TypeRole::Type.object_name(),
+                })
+            })
+            .collect()
     }
 
     /// Take the type the lambda `argument_lambda` of the installation `id`,

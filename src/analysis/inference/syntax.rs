@@ -1,6 +1,6 @@
 //! Typed structural queries shared by expression inference and call handling.
 
-use crate::analysis::{MethodDeclarationOption, MethodOptions, Operator};
+use crate::analysis::{DispatchKey, MethodDeclarationOption, MethodOptions, Operator};
 use crate::macaulay2::Macaulay2Conventions;
 use crate::object_registry::{ObjectName, OperatorForm};
 use crate::syntax::ExpressionSyntax;
@@ -42,6 +42,12 @@ pub trait MethodConstructor {
             },
         }
     }
+    /// Whether this call has the option `Binary => true`.
+    fn is_binary_method_constructor(&self) -> bool {
+        self.method_option(MethodDeclarationOption::Binary)
+            .and_then(ExpressionSyntax::symbol_name)
+            == Some("true")
+    }
     /// Runtime class when this call is a method constructor.
     fn method_class(&self) -> Option<TypeRole>;
 }
@@ -63,16 +69,13 @@ impl MethodConstructor for ExprBinary {
         if self.left.symbol_name() != Some("method") {
             return None;
         }
-        let symbol = |option| {
-            self.method_option(option)
-                .and_then(ExpressionSyntax::symbol_name)
-        };
-        Some(if symbol(MethodDeclarationOption::Binary) == Some("true") {
+        Some(if self.is_binary_method_constructor() {
             TypeRole::MethodFunctionBinary
-        } else if symbol(MethodDeclarationOption::Dispatch).is_some_and(|name| {
-            name == TypeRole::Thing.object_name().name()
-                || name == TypeRole::Type.object_name().name()
-        }) {
+        } else if self
+            .method_option(MethodDeclarationOption::Dispatch)
+            .and_then(ExpressionSyntax::symbol_name)
+            .is_some_and(|name| DispatchKey::declared_by(name).is_some())
+        {
             TypeRole::MethodFunctionSingle
         } else if self.method_options() != MethodOptions::Absent {
             TypeRole::MethodFunctionWithOptions

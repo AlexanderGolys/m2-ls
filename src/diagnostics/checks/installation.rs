@@ -15,13 +15,21 @@ use crate::macaulay2::Macaulay2Conventions;
 use crate::object_registry::{ObjectName, OperatorForm};
 use crate::typesystem::{TypeKnowledge, TypeRole};
 
-/// The most types a binary method's pairwise fold looks a method up for.
-const BINARY_METHOD_LOOKUP_ARITY: usize = 2;
+/// The most types the calls of a method function look a method up for, by
+/// its runtime class.
+struct LookupArity;
+
+impl LookupArity {
+    /// A single-argument method looks up the class of its one argument.
+    const SINGLE: usize = 1;
+    /// A binary method folds a longer call into lookups of pairs.
+    const BINARY: usize = 2;
+}
 
 /// Spawns every diagnostic found for the context's installation.
 pub(super) fn spawn(context: &InstallationContext, sink: &mut DiagnosticSink) {
     install_no_effect(context, sink);
-    binary_method_arity(context, sink);
+    method_lookup_arity(context, sink);
     operator_not_flexible(context, sink);
     install_arity(context, sink);
     install_option_form(context, sink);
@@ -187,33 +195,49 @@ fn install_no_effect(context: &InstallationContext, sink: &mut DiagnosticSink) {
     }
 }
 
-/// Warns when an installation of three or more types targets a binary
-/// method, whose pairwise fold only looks up methods of one or two types.
-fn binary_method_arity(context: &InstallationContext, sink: &mut DiagnosticSink) {
+/// Warns when an installation has more types than the calls of its method
+/// function ever look up: a single-argument method looks up the class of its
+/// one argument, and a binary method folds a longer call into pairs.
+fn method_lookup_arity(context: &InstallationContext, sink: &mut DiagnosticSink) {
     let installation = context.installation;
     let arity = installation.method.domain.len();
     let MethodHead::Function(name) = &installation.method.head else {
         return;
     };
-    if arity <= BINARY_METHOD_LOOKUP_ARITY
-        || !context.analysis.is_binary_method_function(
-            name.name(),
-            installation.span.start,
-            context.knowledge,
+    let Some(class) = context.analysis.lookup_shaping_class(
+        name.name(),
+        installation.span.start,
+        context.knowledge,
+    ) else {
+        return;
+    };
+    let (looked_up, reason, fix) = if class == TypeRole::MethodFunctionBinary {
+        (
+            LookupArity::BINARY,
+            format!(
+                "is a `Binary => true` method, which folds a longer call pairwise: \
+                 `{name}(a, b, c)` runs `{name}({name}(a, b), c)`"
+            ),
+            "install it for two types; longer calls fold through that method",
         )
-    {
+    } else {
+        (
+            LookupArity::SINGLE,
+            format!(
+                "takes a single argument, as its `Dispatch` declares: `{name}(a, b)` passes \
+                 it the one sequence `(a, b)`"
+            ),
+            "declare `Dispatch` as a list, `{Thing}` or `{Type}`, to spread the arguments",
+        )
+    };
+    if arity <= looked_up {
         return;
     }
     sink.spawn(
-        &catalog::BINARY_METHOD_ARITY,
+        &catalog::METHOD_LOOKUP_ARITY,
         Finding::new(
             installation.span,
-            format!(
-                "`{name}` is a `Binary => true` method, which folds a longer call pairwise: \
-                 `{name}(a, b, c)` runs `{name}({name}(a, b), c)`, so no call looks up this \
-                 method of {arity} types. Install `{name}` for two types; longer calls fold \
-                 through it."
-            ),
+            format!("`{name}` {reason}, so no call looks up this method of {arity} types; {fix}."),
         ),
     );
 }

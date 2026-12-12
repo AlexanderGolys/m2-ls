@@ -576,11 +576,15 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
             return None;
         }
         let facts = self.call_facts(call, source, scope, knowledge);
+        let arguments = function.map_or_else(
+            || facts.argument_types.clone(),
+            |function| function.dispatch_keys.lookup_types(&facts),
+        );
         let binary = function.is_some_and(FunctionInfo::is_binary_method)
             || record.is_some_and(|record| {
                 knowledge.has_type_role(&record.class, TypeRole::MethodFunctionBinary)
             });
-        if binary && facts.argument_types.len() > 2 {
+        if binary && arguments.len() > 2 {
             let sequence = [InferredType::exact("Sequence")];
             if function.is_some_and(|function| {
                 !self
@@ -599,8 +603,8 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
                     return None;
                 }
             }
-            let mut result = facts.argument_types[0].clone();
-            for argument in &facts.argument_types[1..] {
+            let mut result = arguments[0].clone();
+            for argument in &arguments[1..] {
                 let pair = [result, argument.clone()];
                 if self.method_domain_is_disjoint(function, record, &pair, position, knowledge) {
                     return Some(pair.to_vec());
@@ -620,8 +624,34 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
             }
             return None;
         }
-        self.method_domain_is_disjoint(function, record, &facts.argument_types, position, knowledge)
-            .then_some(facts.argument_types)
+        self.method_domain_is_disjoint(function, record, &arguments, position, knowledge)
+            .then_some(arguments)
+    }
+
+    /// The first argument of a call that the called method function looks
+    /// up by itself, yet which is certainly no type, with its position:
+    /// Macaulay2 refuses such a call before any lookup. `h(1, 1)` of
+    /// `h = method(Dispatch => {Type})` gives argument 0, a `ZZ`.
+    pub fn non_type_dispatch_argument(
+        &self,
+        call: &ExprBinary,
+        source: &(impl SyntaxSource + ?Sized),
+        knowledge: &(impl TypeKnowledge + ?Sized),
+    ) -> Option<(usize, InferredType)> {
+        let position = source.position_for_syntax(call)?;
+        let scope = self.find_scope_at(position).unwrap_or(0);
+        let function =
+            self.local_function_at(call.left.symbol_name()?, scope, position, knowledge)?;
+        let type_class =
+            self.resolve_type_at(&TypeRole::Type.object_name(), position, knowledge)?;
+        self.call_facts(call, source, scope, knowledge)
+            .argument_types
+            .into_iter()
+            .enumerate()
+            .find(|(index, argument)| {
+                function.dispatch_keys.of(*index) == DispatchKey::Itself
+                    && argument.containment(&type_class) == SubtypeEvidence::Disproven
+            })
     }
 
     /// Whether no method of `operator` accepts `operands` although its form

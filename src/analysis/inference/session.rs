@@ -292,8 +292,25 @@ where
                 || self.exact(argument_owner, TypeRole::Nothing),
                 |value| self.expression(value),
             ));
+            facts
+                .named_types
+                .push(argument.and_then(|value| self.named_type(value, knowledge)));
         }
         facts
+    }
+
+    /// The type `expression` names, exactly, when it is a type's name: `RR`
+    /// names `RR`, while its class is `InexactFieldFamily`.
+    fn named_type(
+        &self,
+        expression: &'ast Expr,
+        knowledge: &(impl TypeKnowledge + ?Sized),
+    ) -> Option<InferredType> {
+        let name = ObjectName::new(expression.symbol_name()?);
+        self.session
+            .checker
+            .resolve_type_at(&name, self.position(expression)?, knowledge)
+            .map(InferredType::exact_type)
     }
 
     /// Original literal spelling accepted by the option dispatch table.
@@ -345,7 +362,7 @@ where
                 return checker
                     .resolve_local_call_return_type(
                         function,
-                        &facts.argument_types,
+                        &function.dispatch_keys.lookup_types(&facts),
                         callable_position,
                         &knowledge,
                     )

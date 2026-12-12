@@ -352,13 +352,10 @@ fn call_evidence_for_hover(
         HoveredSyntax::BinaryOperator { operation, .. } => {
             let operands = operation.infix_operands()?;
             (
-                CallStaticFacts {
-                    argument_types: vec![
-                        analysis.infer_expression_type(operands.left, document, knowledge),
-                        analysis.infer_expression_type(operands.right, document, knowledge),
-                    ],
-                    literal_options: Vec::new(),
-                },
+                CallStaticFacts::operands(vec![
+                    analysis.infer_expression_type(operands.left, document, knowledge),
+                    analysis.infer_expression_type(operands.right, document, knowledge),
+                ]),
                 operation,
             )
         }

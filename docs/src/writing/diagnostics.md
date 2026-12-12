@@ -92,7 +92,8 @@ next.
 | `E28` | `install-domain-refused` | error | an installation domain that is no mutable hash table, such as a number, a string or a module; install it for a type |
 | `E29` | `binary-method-dispatch` | warning | `method(Binary => true, Dispatch => …)`: a binary method dispatches each pair of arguments on their classes and ignores `Dispatch`, except `Dispatch => Type`, which looks the arguments up as types themselves |
 | `E30` | `binary-method-options` | error | `method(Binary => true, Options => …)`: Macaulay2 spreads a single `Array` or other `VisibleList` argument into the call's arguments, so `f [1, 2]` runs `f(1, 2)` and `f []` finds no method, and `methodOptions` reports no options; drop `Binary` or `Options` |
-| `E31` | `binary-method-arity` | warning | `f(ZZ, ZZ, ZZ) := …` on a `Binary => true` method `f`: calls fold pairwise, `f(a, b, c)` runs `f(f(a, b), c)`, so no call looks the method up; install it for two types |
+| `E31` | `method-lookup-arity` | warning | an installation of more types than the method's calls look up: `f(ZZ, ZZ) := …` on `f = method(Dispatch => Thing)` or `Dispatch => Type`, which takes the one sequence `(a, b)`, or `f(ZZ, ZZ, ZZ) := …` on a `Binary => true` method, whose calls fold pairwise; declare `Dispatch` as a list, or install for two types |
+| `E32` | `dispatch-argument-not-type` | error | `h(1, 1)` with `h = method(Dispatch => {Type})`: an argument the method looks up by itself, rather than by its class, must be a type |
 | `T01` | `parallel-assignment-type` | error | `(a, b) = 5` |
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |
