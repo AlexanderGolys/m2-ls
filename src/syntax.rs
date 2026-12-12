@@ -258,7 +258,9 @@ impl<'ast> AssignmentParts<'ast> {
     /// The expressions an installation by `:=` dispatches on, which Macaulay2
     /// requires to be hash tables, such as types: `ZZ` and `QQ` of
     /// `f(ZZ, QQ) := …`, `T` and `S` of `T + S := …`, `T` of `- T := …`, and
-    /// `T`, `P` and `I` of `new T of P from I := …`. Any other assignment,
+    /// `T`, `P` and `I` of `new T of P from I := …`, whose `from` clause may
+    /// list several, as `Type` and `List` of `new T from (Type, List) := …`.
+    /// Any other assignment,
     /// such as the indexed assignment `x_i = v`, dispatches on none.
     pub fn installation_domains(&self) -> Vec<&'ast Expr> {
         if self.operator != AssignmentOperator::Local {
@@ -273,7 +275,12 @@ impl<'ast> AssignmentParts<'ast> {
             AssignmentTarget::Operator(Expr::Postfix(postfix)) => vec![&postfix.expr],
             AssignmentTarget::New(new) => std::iter::once(&*new.class)
                 .chain(new.of_clause.iter().map(|clause| &*clause.expr))
-                .chain(new.from_clause.iter().map(|clause| &*clause.expr))
+                .chain(
+                    new.from_clause
+                        .iter()
+                        .flat_map(|clause| clause.expr.arguments())
+                        .flatten(),
+                )
                 .collect(),
             _ => Vec::new(),
         }

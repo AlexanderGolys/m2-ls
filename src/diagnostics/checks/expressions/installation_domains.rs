@@ -4,7 +4,9 @@
 //! instance of `ImmutableType`. A mutable table that is no type, as
 //! `new MutableHashTable`, takes the method, but no call reaches it: a call
 //! looks in the class of each argument, and `new` makes instances of types
-//! only, so no value has the table as its class.
+//! only, so no value has the table as its class. A sequence given as the
+//! whole domain is the list of domain types itself: with `s = (ZZ, ZZ)`,
+//! `f s := …` installs the method `f(ZZ, ZZ)`.
 
 use m2_syn::nodes::ExprAssign;
 
@@ -19,8 +21,9 @@ use crate::typesystem::TypeRole;
 impl<'a> ExpressionChecks<'a, '_> {
     /// Spawns for each domain of the installation `assignment` that is
     /// unbound (`E22`), that Macaulay2 refuses (`E28`), or that is a mutable
-    /// table no value has as its class (`E01`). A domain naming a type, or
-    /// whose class is not known well enough, passes.
+    /// table no value has as its class (`E01`). A domain naming a type, a
+    /// sequence of domain types given as the whole domain, or a domain whose
+    /// class is not known well enough, passes.
     pub fn installation_domains(
         &mut self,
         assignment: &ExprAssign,
@@ -31,17 +34,22 @@ impl<'a> ExpressionChecks<'a, '_> {
             return;
         };
         let checker = TypeChecker::new(self.context.analysis, knowledge);
-        let [Some(types), Some(tables)] = [TypeRole::Type, TypeRole::MutableHashTable]
-            .map(|role| checker.resolve_type_at(&role.object_name(), position, knowledge))
-        else {
+        let [Some(types), Some(tables), Some(sequences)] = [
+            TypeRole::Type,
+            TypeRole::MutableHashTable,
+            TypeRole::Sequence,
+        ]
+        .map(|role| checker.resolve_type_at(&role.object_name(), position, knowledge)) else {
             return;
         };
+        let lone = domains.len() == 1;
         let session = InferenceSession::new(&checker, self.context.source, self.snapshot);
         let evaluator = session.evaluator();
         for domain in domains {
             self.required_value(domain, "installation domain", knowledge);
             let class = evaluator.knowledge(domain);
             if class.denoted_type.is_some()
+                || lone && class.is_within(&sequences) == Some(true)
                 || domain
                     .unparenthesized()
                     .is_some_and(|name| self.reported_unresolved(name))
