@@ -187,18 +187,9 @@ impl<'ast> MethodDeclaration<'ast> {
         OptionDeclaration::declared_options(self.option(MethodDeclarationOption::Options)?)
     }
 
-    /// `method` takes options exactly when `Options` is given and not `null`;
-    /// `true` forwards them, any other value (an empty list and `false`
-    /// included) passes them as a table.
+    /// How the method function takes options.
     pub(super) fn options(self) -> MethodOptions {
-        match self
-            .option(MethodDeclarationOption::Options)
-            .map(|options| options.symbol_name())
-        {
-            None | Some(Some("null")) => MethodOptions::Absent,
-            Some(Some("true")) => MethodOptions::Forwarded,
-            Some(_) => MethodOptions::Table,
-        }
+        self.call.method_options()
     }
 
     /// Where a further option of the call is written, when its arguments are

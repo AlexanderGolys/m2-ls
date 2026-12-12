@@ -126,6 +126,28 @@ fn install_no_effect(context: &InstallationContext, sink: &mut DiagnosticSink) {
                 );
             }
         }
+        MethodHead::Function(name)
+            if method.domain.len() > 2
+                && context.analysis.is_binary_method_function(
+                    name.name(),
+                    installation.span.start,
+                    context.knowledge,
+                ) =>
+        {
+            sink.spawn(
+                &catalog::INSTALL_NO_EFFECT,
+                Finding::new(
+                    installation.span,
+                    format!(
+                        "Installing a method of {} types on `{name}` has no effect: `{name}` is a \
+                         `Binary => true` method, so it folds `{name}(a, b, c)` into \
+                         `{name}({name}(a, b), c)` and only looks up methods of one or two types. \
+                         Install the two-type method instead; longer calls fold through it.",
+                        method.domain.len()
+                    ),
+                ),
+            );
+        }
         MethodHead::Function(name) => {
             let start = installation.span.start;
             if context

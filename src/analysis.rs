@@ -508,6 +508,12 @@ impl FunctionInfo {
     pub fn is_method_function(&self) -> bool {
         matches!(self.kind, LocalFunctionKind::Method(_))
     }
+
+    /// Whether this node is a `Binary => true` method function, which folds
+    /// a call of three or more arguments pairwise.
+    pub fn is_binary_method(&self) -> bool {
+        self.runtime_class == Some(TypeRole::MethodFunctionBinary)
+    }
 }
 
 /// Where a further option of a `method(...)` call is written: before its
@@ -1417,6 +1423,32 @@ impl Analysis {
             || knowledge
                 .get_record(&ObjectName::new(name))
                 .is_some_and(|record| record.type_info().is_some())
+    }
+
+    /// Whether `name` at `position` names a `Binary => true` method function:
+    /// a source declaration, a value inferred to be one, or a library method.
+    pub fn is_binary_method_function(
+        &self,
+        name: &str,
+        position: Position,
+        knowledge: &(impl TypeKnowledge + ?Sized),
+    ) -> bool {
+        let binary =
+            |class: &ObjectName| knowledge.has_type_role(class, TypeRole::MethodFunctionBinary);
+        match self.get_binding_at(name, position) {
+            Some(binding) => match self.function_for_binding(binding) {
+                Some(function) => function.is_binary_method(),
+                None => binding
+                    .state
+                    .inferred_type
+                    .as_ref()
+                    .and_then(InferredType::single)
+                    .is_some_and(binary),
+            },
+            None => knowledge
+                .get_record(&ObjectName::new(name))
+                .is_some_and(|record| binary(&record.class)),
+        }
     }
 
     /// Whether a source callable head denotes a plain function or method dispatcher.

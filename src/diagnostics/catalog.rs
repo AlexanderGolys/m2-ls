@@ -535,8 +535,10 @@ RING_VARIABLE_NAMING {
     /// A method installed on something that does not dispatch to it: a plain
     /// function rather than a `method()`, a mutable hash table that is no
     /// type, which no value has as its class, the binary form of `??`, a `<-`
-    /// method for anything but one non-symbol type, or an operator the
-    /// interpreter evaluates itself for the operand classes. M2 evaluates
+    /// method for anything but one non-symbol type, a method of three or more
+    /// types on a `Binary => true` method function, which folds such calls
+    /// pairwise, or an operator the interpreter evaluates itself for the
+    /// operand classes. M2 evaluates
     /// `x <- v` by assigning a symbol `x` directly and otherwise calling the
     /// one-type method of `class x`, yet `installMethod` accepts every other
     /// domain. Likewise it computes arithmetic and comparison on native numbers
@@ -557,6 +559,11 @@ RING_VARIABLE_NAMING {
     ///
     /// ```m2
     /// ZZ + QQ := (a, b) -> a
+    /// ```
+    ///
+    /// ```m2
+    /// join3 = method(Binary => true)
+    /// join3(ZZ, ZZ, ZZ) := (a, b, c) -> a + b + c
     /// ```
 INSTALL_NO_EFFECT {
         code: "E01",
@@ -711,22 +718,6 @@ LIBRARY_GLOBAL_VALUE {
         severity: ERROR,
     }
 
-    /// A method declared with a bare `Dispatch => Type`. It dispatches on its
-    /// whole argument as a type, but an argument sequence is never a type, so
-    /// every call passing other than one type finds no method; for one type it
-    /// is `Dispatch => {Type}`, which the fix writes instead.
-    ///
-    /// ```m2
-    /// targetName = method(Dispatch => Type)
-    /// targetName Ring := R -> "a ring type"
-    /// targetName(PolynomialRing, 3) -- no method, even with targetName(Ring, ZZ) installed
-    /// ```
-SINGLE_TYPE_DISPATCH {
-        code: "E27",
-        name: "single-type-dispatch",
-        severity: WARNING,
-    }
-
     /// An installation dispatching on a value Macaulay2 cannot record a method
     /// in: one that is no mutable hash table, such as a number, a string, a
     /// list, or an immutable table such as a module, which is an instance of
@@ -742,6 +733,36 @@ SINGLE_TYPE_DISPATCH {
 INSTALL_DOMAIN_REFUSED {
         code: "E28",
         name: "install-domain-refused",
+        severity: ERROR,
+    }
+
+    /// A `Dispatch` option on a `Binary => true` method. A binary method folds
+    /// every call pairwise and dispatches each pair on its two classes, so it
+    /// ignores `Dispatch`, except a bare `Dispatch => Type`, which makes it
+    /// look each argument up as a type itself: every call passing anything
+    /// but types then finds no method.
+    ///
+    /// ```m2
+    /// combine = method(Binary => true, Dispatch => Thing)
+    /// ```
+BINARY_METHOD_DISPATCH {
+        code: "E29",
+        name: "binary-method-dispatch",
+        severity: WARNING,
+    }
+
+    /// `Options` on a `Binary => true` method. Macaulay2 builds such a method
+    /// on an unfinished path: the result is no `MethodFunctionWithOptions`, so
+    /// `methodOptions` reports none for it, and its option handling bypasses
+    /// the ordinary method machinery. Declare the method without `Binary`, or
+    /// without options.
+    ///
+    /// ```m2
+    /// combine = method(Binary => true, Options => {Weight => 1})
+    /// ```
+BINARY_METHOD_OPTIONS {
+        code: "E30",
+        name: "binary-method-options",
         severity: ERROR,
     }
 

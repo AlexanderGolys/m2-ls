@@ -576,8 +576,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
             return None;
         }
         let facts = self.call_facts(call, source, scope, knowledge);
-        let binary = function
-            .is_some_and(|function| function.runtime_class == Some(TypeRole::MethodFunctionBinary))
+        let binary = function.is_some_and(FunctionInfo::is_binary_method)
             || record.is_some_and(|record| {
                 knowledge.has_type_role(&record.class, TypeRole::MethodFunctionBinary)
             });
@@ -925,9 +924,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         position: Position,
         knowledge: &(impl TypeKnowledge + ?Sized),
     ) -> Option<InferredType> {
-        if function.runtime_class == Some(TypeRole::MethodFunctionBinary)
-            && argument_types.len() > 2
-        {
+        if function.is_binary_method() && argument_types.len() > 2 {
             let sequence = [InferredType::exact("Sequence")];
             if !self
                 .local_call_candidate_installations(function, &sequence, position, knowledge)

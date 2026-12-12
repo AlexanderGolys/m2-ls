@@ -569,20 +569,6 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
         Some("memberValue#3")
     );
 
-    assert!(document_diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic["code"] == "E27"));
-    let dispatch_actions =
-        code_actions_at(&mut server, &workspace.uri, "Type)", &document_diagnostics).await;
-    assert_eq!(
-        action_replacement(
-            &dispatch_actions,
-            "Dispatch on a list `{Type}`",
-            &workspace.uri
-        ),
-        Some("{Type}")
-    );
-
     for (needle, absent_title) in [
         ("existingB", "Flatten nested if into else-if chain"),
         ("a\\nb\"", "Convert to raw string"),

@@ -23,8 +23,8 @@ use super::{DiagnosticSink, LiveUpdate};
 use crate::analysis::{
     Analysis, BindingId, CallOptionIssue, CallableHeadKind, ControlTransferTarget, Dispatch,
     InferenceSession, InfixSyntax, MethodCodomainEdit, MethodConstructor, MethodDeclarationOption,
-    MethodHead, MethodOptionSlot, Operator, OperatorSyntax, OptionDeclaration, RingVariableError,
-    TypeChecker,
+    MethodHead, MethodOptionSlot, MethodOptions, Operator, OperatorSyntax, OptionDeclaration,
+    RingVariableError, TypeChecker,
 };
 use crate::diagnostics::rewrites::{RewriteKind, RewriteSite, RewriteSites};
 use crate::diagnostics::{catalog, DiagnosticRule, Finding};
@@ -214,7 +214,6 @@ impl<'a> ExpressionChecks<'a, '_> {
         };
         self.missing_closing_delimiter(expression);
         self.rewrite(expression, RewriteKind::AmbiguousFloatMemberAccess);
-        self.rewrite(expression, RewriteKind::SingleTypeDispatch);
         if let Some((node, parts)) = &assignment {
             self.multiple_assignment_targets(node, parts, &knowledge);
             self.colon_equal_part_assignment(parts);
@@ -258,6 +257,7 @@ impl<'a> ExpressionChecks<'a, '_> {
             self.call_arity(call, &knowledge);
             self.call_domain(call, &knowledge);
             self.call_options(call, &knowledge);
+            self.binary_method_declaration(call);
             for entry in call.right.arguments().into_iter().flatten() {
                 self.option_symbol_convention(entry, &knowledge);
             }
@@ -591,12 +591,6 @@ impl<'a> ExpressionChecks<'a, '_> {
                 &catalog::AMBIGUOUS_FLOAT_MEMBER_ACCESS,
                 format!(
                     "This is parsed as application to a float literal; use `{replacement}` for member access"
-                ),
-            ),
-            RewriteKind::SingleTypeDispatch => (
-                &catalog::SINGLE_TYPE_DISPATCH,
-                format!(
-                    "`Dispatch => Type` looks the whole argument up as a type, so any call passing other than one type finds no method; `Dispatch => {replacement}` dispatches that one type the same way"
                 ),
             ),
             RewriteKind::RedundantControlParentheses => (
@@ -1416,6 +1410,39 @@ impl<'a> ExpressionChecks<'a, '_> {
         let slot = function.option_slot?;
         (analysis.shared_codomain(function)? == codomain)
             .then(|| (installation.method.head.name().clone(), slot))
+    }
+
+    /// Reports the options a `method(Binary => true, …)` declaration cannot
+    /// honour: a `Dispatch` its pairwise fold replaces, and `Options`.
+    fn binary_method_declaration(&mut self, call: &ExprBinary) {
+        if call.method_class() != Some(TypeRole::MethodFunctionBinary) {
+            return;
+        }
+        if let Some(dispatch) = call.method_option_entry(MethodDeclarationOption::Dispatch) {
+            let message = if dispatch.value.symbol_name()
+                == Some(TypeRole::Type.object_name().name())
+            {
+                "With `Binary => true`, `Dispatch => Type` looks each argument up as a type \
+                 itself rather than by its class, so a call passing anything but types finds no \
+                 method; remove `Dispatch`"
+            } else {
+                "`Binary => true` ignores `Dispatch`: every pair of arguments dispatches on its \
+                 two classes; remove `Dispatch`"
+            };
+            self.spawn(&catalog::BINARY_METHOD_DISPATCH, dispatch, message);
+        }
+        if let Some(options) = call
+            .method_option_entry(MethodDeclarationOption::Options)
+            .filter(|_| call.method_options() != MethodOptions::Absent)
+        {
+            self.spawn(
+                &catalog::BINARY_METHOD_OPTIONS,
+                options,
+                "Macaulay2 cannot combine `Binary => true` with `Options`: the method it builds \
+                 is no `MethodFunctionWithOptions`, so `methodOptions` reports no options for \
+                 it; drop `Binary` or `Options`",
+            );
+        }
     }
 
     /// Checks fixed source-lambda arity when the argument pack's size is

@@ -21,26 +21,39 @@ impl AssignmentValue for ExprAssign {
 
 /// A typed call of `method`, whose own options determine its runtime class.
 pub trait MethodConstructor {
-    /// The option's last value among this call's immediate arguments.
-    fn method_option(&self, option: MethodDeclarationOption) -> Option<&Expr>;
+    /// The option's last entry among this call's immediate arguments, as
+    /// `Dispatch => Thing` in `method(Dispatch => Thing)`.
+    fn method_option_entry(&self, option: MethodDeclarationOption) -> Option<&ExprOption>;
+    /// The value of the option's last entry among this call's immediate arguments.
+    fn method_option(&self, option: MethodDeclarationOption) -> Option<&Expr> {
+        self.method_option_entry(option)
+            .map(|entry| entry.value.as_ref())
+    }
+    /// How the created method takes options: not at all when `Options` is
+    /// absent or `null`, forwarded for `true`, and as a table for any other
+    /// value, an empty list and `false` included.
+    fn method_options(&self) -> MethodOptions {
+        match self.method_option(MethodDeclarationOption::Options) {
+            None => MethodOptions::Absent,
+            Some(options) => match options.symbol_name() {
+                Some("null") => MethodOptions::Absent,
+                Some("true") => MethodOptions::Forwarded,
+                _ => MethodOptions::Table,
+            },
+        }
+    }
     /// Runtime class when this call is a method constructor.
     fn method_class(&self) -> Option<TypeRole>;
-    /// The `Type` of a bare `Dispatch => Type`, as in
-    /// `method(Dispatch => Type)`. It dispatches on the whole argument as a
-    /// type, so only calls passing exactly one type can find a method: the
-    /// one-argument dispatch of `Dispatch => {Type}`, with every other call
-    /// rejected.
-    fn single_type_dispatch(&self) -> Option<&Expr>;
 }
 impl MethodConstructor for ExprBinary {
-    fn method_option(&self, option: MethodDeclarationOption) -> Option<&Expr> {
+    fn method_option_entry(&self, option: MethodDeclarationOption) -> Option<&ExprOption> {
         self.right
             .arguments()
             .into_iter()
             .flatten()
             .filter_map(|argument| match argument {
-                Expr::Option(assignment) if assignment.key.symbol_name() == Some(option.name()) => {
-                    Some(assignment.value.as_ref())
+                Expr::Option(entry) if entry.key.symbol_name() == Some(option.name()) => {
+                    Some(entry)
                 }
                 _ => None,
             })
@@ -54,17 +67,6 @@ impl MethodConstructor for ExprBinary {
             self.method_option(option)
                 .and_then(ExpressionSyntax::symbol_name)
         };
-        let options = match symbol(MethodDeclarationOption::Options) {
-            Some("null") => MethodOptions::Absent,
-            Some("true") => MethodOptions::Forwarded,
-            _ if self
-                .method_option(MethodDeclarationOption::Options)
-                .is_some() =>
-            {
-                MethodOptions::Table
-            }
-            _ => MethodOptions::Absent,
-        };
         Some(if symbol(MethodDeclarationOption::Binary) == Some("true") {
             TypeRole::MethodFunctionBinary
         } else if symbol(MethodDeclarationOption::Dispatch).is_some_and(|name| {
@@ -72,17 +74,11 @@ impl MethodConstructor for ExprBinary {
                 || name == TypeRole::Type.object_name().name()
         }) {
             TypeRole::MethodFunctionSingle
-        } else if options != MethodOptions::Absent {
+        } else if self.method_options() != MethodOptions::Absent {
             TypeRole::MethodFunctionWithOptions
         } else {
             TypeRole::MethodFunction
         })
-    }
-    fn single_type_dispatch(&self) -> Option<&Expr> {
-        let dispatch = self.method_option(MethodDeclarationOption::Dispatch)?;
-        (self.method_class()? == TypeRole::MethodFunctionSingle
-            && dispatch.symbol_name() == Some(TypeRole::Type.object_name().name()))
-        .then_some(dispatch)
     }
 }
 
