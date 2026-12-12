@@ -199,48 +199,59 @@ where
         }
     }
 
-    /// Records the key of the option `entry` with `role`, whether a string or
-    /// a name denoting a symbol: the `"Eps"` of `f(x, "Eps" => 2)`.
-    /// Registered before the generic key of [`Self::visit_expr_option`], it
-    /// wins over it.
-    fn register_option_entry_key(&mut self, entry: &Expr, role: SourceSemanticRole) {
-        let Expr::Option(option) = entry else { return };
-        if option.key.literal_source(self.source).is_some() {
-            self.register_role(option.key.as_ref(), role);
+    /// Records the key of a `=>` pair with `role`, whether a string or a name
+    /// denoting a symbol: the `"Eps"` of `{"Eps" => 2}`, the `A` of
+    /// `{A => 2}`.
+    fn register_pair_key(&mut self, key: &Expr, role: SourceSemanticRole) {
+        if key.literal_source(self.source).is_some() {
+            self.register_role(key, role);
         } else {
-            self.register_symbol_key_as(&option.key, role);
+            self.register_symbol_key_as(key, role);
         }
     }
 
-    /// Records the string keys of the options `call` passes: an option name
-    /// when the called function declares one so spelled, `f(1, "Eps" => 5)`
-    /// for `f = method(Options => {"Eps" => 1})`; otherwise a plain string,
-    /// as `"Degree" => 2` is no option of a function declaring `Degree`.
-    fn register_call_string_option_keys(&mut self, call: &ExprBinary) {
+    /// Records the keys of the pairs `call` passes among its parenthesized
+    /// arguments, `f(x, Strategy => 4)`, which name options of the called
+    /// function and never write an entry. They are option names only when
+    /// the function takes options: a symbol key always, a string key when
+    /// the function's known options include one so spelled, as `"Eps"` in
+    /// `f(1, "Eps" => 5)` for `f = method(Options => {"Eps" => 1})` but not
+    /// `"Degree"` for a function declaring `Degree`. A pair inside a braced
+    /// argument, `f {A => 1}`, is an element of the list, not an option.
+    fn register_call_option_keys(&mut self, call: &ExprBinary) {
         let Some(position) = self.source.position_for_syntax(call) else {
             return;
         };
         let knowledge = self.knowledge_provider.at_position(position);
-        let accepted = TypeChecker::new(self.analysis, &knowledge)
-            .call_options(call, self.source, &knowledge)
-            .unwrap_or_default();
+        let accepted =
+            TypeChecker::new(self.analysis, &knowledge).call_options(call, self.source, &knowledge);
+        let admits_options = accepted.is_some()
+            || call.left.symbol_name().is_some_and(|head| {
+                self.analysis
+                    .callable_head_kind(head, position, &knowledge)
+                    .admits_options()
+            });
+        let declared = |spelling: String| {
+            accepted
+                .iter()
+                .flatten()
+                .any(|accepted| accepted.name.name() == spelling)
+        };
         for argument in call.right.arguments().into_iter().flatten() {
             let Expr::Option(option) = argument else {
                 continue;
             };
-            let (Some(_), Some(bytes), Some(spelling)) = (
-                option.key.literal_source(self.source),
-                self.source.syntax_bytes(option.key.as_ref()),
-                option.key.option_key_spelling(),
-            ) else {
+            let key = option.key.as_ref();
+            let Some(bytes) = self.source.syntax_bytes(key) else {
                 continue;
             };
             self.call_option_keys.insert(bytes);
-            if accepted
-                .iter()
-                .any(|accepted| accepted.name.name() == spelling)
-            {
-                self.register_role(option.key.as_ref(), SourceSemanticRole::OptionKey);
+            if key.literal_source(self.source).is_none() {
+                if admits_options {
+                    self.register_symbol_option_key(key);
+                }
+            } else if key.option_key_spelling().is_some_and(declared) {
+                self.register_role(key, SourceSemanticRole::OptionKey);
             }
         }
     }
@@ -352,43 +363,45 @@ where
 {
     /// The options an expression declares, `{…} >> o -> …` and
     /// `method(Options => {…})`, and those a call passes name options.
+    /// Registered before the generic key of [`Self::visit_expr_option`], they
+    /// win over it.
     fn visit_expr(&mut self, expression: &'ast Expr) {
-        let (options, role) = match (OptionDeclaration::declared_list(expression), expression) {
-            (Some((_, list)), _) => (
-                list.elems
+        match (OptionDeclaration::declared_list(expression), expression) {
+            (Some((_, list)), _) => {
+                let entries = list
+                    .elems
                     .as_ref()
-                    .map_or_else(Vec::new, PackedArguments::arguments),
-                SourceSemanticRole::OptionKeyDeclaration,
-            ),
+                    .map_or_else(Vec::new, PackedArguments::arguments);
+                for entry in entries.into_iter().flatten() {
+                    if let Expr::Option(option) = entry {
+                        self.register_pair_key(
+                            &option.key,
+                            SourceSemanticRole::OptionKeyDeclaration,
+                        );
+                    }
+                }
+            }
             (None, Expr::Binary(call))
                 if matches!(call.op, m2_syn::nodes::BinaryOperator::Space(_)) =>
             {
-                self.register_call_string_option_keys(call);
-                (Vec::new(), SourceSemanticRole::OptionKey)
+                self.register_call_option_keys(call);
             }
-            _ => (Vec::new(), SourceSemanticRole::OptionKey),
-        };
-        for option in options.into_iter().flatten() {
-            self.register_option_entry_key(option, role);
+            _ => {}
         }
         visit::visit_expr(self, expression);
     }
 
-    /// A string key of `=>` writes an entry, as `"pkgname"` in
-    /// `new Package from {"pkgname" => …}`, which `H#"pkgname"` reads: a
-    /// declared property, or an option name where the pair is an option.
+    /// The key of `=>` writes an entry, as `"pkgname"` in
+    /// `new Package from {"pkgname" => …}` or `A` in
+    /// `new Enum from {A => …}`, which `H#"pkgname"` and `E.A` read: a
+    /// declared property, unless a call passes the pair as an option.
     fn visit_expr_option(&mut self, node: &'ast OptionExpression) {
-        self.register_symbol_option_key(node.key.as_ref());
-        let written = node.key.literal_source(self.source).is_some()
-            && self
-                .source
-                .syntax_bytes(node.key.as_ref())
-                .is_some_and(|bytes| !self.call_option_keys.contains(&bytes));
-        if written {
-            self.register_role(
-                node.key.as_ref(),
-                SourceSemanticRole::PropertyKeyDeclaration,
-            );
+        let passed = self
+            .source
+            .syntax_bytes(node.key.as_ref())
+            .is_some_and(|bytes| self.call_option_keys.contains(&bytes));
+        if !passed {
+            self.register_pair_key(&node.key, SourceSemanticRole::PropertyKeyDeclaration);
         }
         visit::visit_expr_option(self, node);
     }

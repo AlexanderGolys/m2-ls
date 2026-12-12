@@ -412,6 +412,11 @@ impl MethodOptions {
             None
         }
     }
+
+    /// Whether a call may pass the method options, `f(x, Strategy => 4)`.
+    pub fn admits_options(self) -> bool {
+        matches!(self, Self::Table | Self::Forwarded | Self::TableOrForwarded)
+    }
 }
 
 /// A list declaring the options a function takes, with their defaults. Only
@@ -550,6 +555,14 @@ pub(crate) enum CallableHeadKind {
     MethodFunction(MethodOptions),
     /// No narrower static result can be established.
     Unknown,
+}
+
+impl CallableHeadKind {
+    /// Whether a call of the head may pass options: a method function whose
+    /// [`MethodOptions`] admit them.
+    pub fn admits_options(self) -> bool {
+        matches!(self, Self::MethodFunction(options) if options.admits_options())
+    }
 }
 
 /// Semantic information about one statically tracked callable.

@@ -2116,18 +2116,27 @@ matchingMacroClose = (src, bodyStart, outerName) -> (
     fn only_keys_denoting_symbols_are_optional_parameters() {
         // A protected symbol and an unresolved name are symbols, so they are
         // keys. A name bound to a function, a string, and a local are values
-        // there and keep their own tokens.
+        // there and keep their own tokens. Keys are options only in the
+        // parenthesized arguments of a function taking options.
         let text = concat!(
             "local1 = 3\n",
-            "f(x, Strategy => 4, myKey => 7, degree => 1, \"Degree\" => 2, local1 => 5)",
+            "f = method(Options => {Strategy => 1, myKey => 1, Degree => 1})\n",
+            "f(x, Strategy => 4, myKey => 7, degree => 1, \"Degree\" => 2, local1 => 5)\n",
+            "f {Braced => 1}; g(x, Unknown => 1); new Enum from {Variant => ZZ}",
         );
         let builtins = ObjectRegistry::load(crate::catalog::test_corpus());
         let document = document(text, &builtins);
         let tokens = collect_tokens(&document, &builtins, false);
         let optional = M2SemanticTokenModifier::OptionalParameter.bit();
-        let line = text.lines().nth(1).unwrap();
-        let at = |key: &str| token_at(&tokens, 1, line.find(key).unwrap() as u32).unwrap();
+        let token = |line: u32, key: &str| {
+            let column = text.lines().nth(line as usize).unwrap().find(key).unwrap();
+            token_at(&tokens, line, column as u32).unwrap()
+        };
+        let at = |key: &str| token(2, key);
 
+        for key in ["Braced", "Unknown", "Variant"] {
+            assert_eq!(token(3, key).token_modifiers_bitset & optional, 0, "{key}");
+        }
         for key in ["Strategy", "myKey"] {
             let token = at(key);
             assert_eq!(
@@ -2148,15 +2157,19 @@ matchingMacroClose = (src, bodyStart, outerName) -> (
 
     #[test]
     fn option_keys_keep_option_and_binding_protection_modifiers() {
-        let text = "f(x, Strategy => Linear, custom => 7)";
+        let text = concat!(
+            "f = method(Options => {Strategy => null, custom => null})\n",
+            "f(x, Strategy => Linear, custom => 7)",
+        );
+        let call = text.lines().nth(1).unwrap();
         let builtins = ObjectRegistry::load(crate::catalog::test_corpus());
         let document = document(text, &builtins);
         let tokens = collect_tokens(&document, &builtins, false);
 
         let builtin = token_at(
             &tokens,
-            0,
-            text.find("Strategy").expect("fixture contains Strategy") as u32,
+            1,
+            call.find("Strategy").expect("fixture contains Strategy") as u32,
         )
         .expect("builtin option key is highlighted");
         assert_eq!(
@@ -2166,12 +2179,12 @@ matchingMacroClose = (src, bodyStart, outerName) -> (
 
         let custom = token_at(
             &tokens,
-            0,
-            text.find("custom").expect("fixture contains custom") as u32,
+            1,
+            call.find("custom").expect("fixture contains custom") as u32,
         )
         .expect("custom option key is highlighted");
         assert_eq!(custom.token_modifiers_bitset, OPTION_MODIFIER);
-        let value = token_at(&tokens, 0, text.find("Linear").unwrap() as u32)
+        let value = token_at(&tokens, 1, call.find("Linear").unwrap() as u32)
             .expect("the option value retains its normal token");
         assert_eq!(value.token_type, M2SemanticTokenType::Symbol as u32);
         assert_eq!(

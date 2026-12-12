@@ -52,7 +52,12 @@ has `algebraic`. A method installation keeps its `method` type and adds
 : Marks an option key, which is a `property`. Only a name denoting a
   `Symbol` is a key: a protected symbol such as `Strategy`, or a name nothing
   binds. A name bound to a function or variable is a value and keeps its own
-  token. A string is a key where an option list declares it,
+  token. A pair's key is an option key only where it names an option: in an
+  option list, or among the parenthesized arguments of a call to a function
+  that takes options, `f(x, Strategy => 4)`. Elsewhere, as in
+  `new Enum from {A => ZZ}` or the braced `f {A => 1}`, the pair writes an
+  entry and its key is a declared `property` without this modifier. A string
+  is a key where an option list declares it,
   `method(Options => {"Eps" => 1})`, and where a call passes it to a function
   declaring that string option, `f(x, "Eps" => 2)`; Macaulay2 keeps `"Eps"`
   and `Eps` apart, so `"Degree" => 2` passed to a function declaring `Degree`

@@ -953,6 +953,7 @@ async fn registered_source_roles_drive_semantic_tokens_through_the_server() {
     let source = concat!(
         "p = method(TypicalValue => List)\n",
         "p(ZZ) := Array => x -> [x]\n",
+        "f = method(Options => true)\n",
         "f(Strategy => LongPolynomial)\n",
         "R.name\n",
         "h#\"key\"\n",
