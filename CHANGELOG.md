@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The formatter wraps lines longer than `lines.softWidth` (100) by default:
+  `lines.breaks` defaults to `"wrap"` in the `core` profile, as it already
+  did in `experimental`. Set `lines.breaks = "keep"` to leave line breaks as
+  written.
+
 - Line-end and cell type hints no longer vanish on assignments while
   `inlayHints.types.after.assignment` is off. An assigned value gives its
   hint to the name only when that hint is shown and the assignment binds a

@@ -454,12 +454,12 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
         (
             "flatC",
             "Flatten nested if into else-if chain",
-            "if flatA then flatOne else if flatB then flatTwo else if flatC then flatThree else flatFour",
+            "if flatA then flatOne else if flatB then flatTwo else if flatC\nthen flatThree else flatFour",
         ),
         (
             "innerCondition",
             "Flatten nested if into else-if chain",
-            "if not outerCondition then outerElse else if innerCondition then innerThen else innerElse",
+            "if not outerCondition then outerElse else if innerCondition\nthen innerThen else innerElse",
         ),
         (
             "readyElse",

@@ -26,6 +26,6 @@ between releases. It sets these keys and keeps every other one from `core`:
 `profile = "modern"`, its name before 2.12.1, still loads as `experimental`
 with a deprecation warning.
 
-A `profile = "experimental"` file thus indents a bracket by four spaces, wraps
-lines longer than 100 columns, and spaces lambda parameters like other
+A `profile = "experimental"` file thus indents a bracket by four spaces and
+spaces lambda parameters like other
 commas, `(x, y) ->`.

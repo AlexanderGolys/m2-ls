@@ -33,7 +33,7 @@ fixActionOnly = []
 [formatting]
 # The preset under every key below: "core" is this table, the layout of the
 # Macaulay2 Core library; "experimental" (src/settings/profiles/experimental.toml)
-# four columns with spaces and wrapped lines. Keys set explicitly override it.
+# four columns with spaces. Keys set explicitly override it.
 profile = "core"
 # Parentheses the syntax does not need, as in `(a*b) + c`: "off", "action"
 # (the "Remove redundant parentheses in file" source action), or "format" (also
@@ -51,7 +51,7 @@ closers = "body"            # "body": a line starting with ) } ] keeps the body'
                             # "opener": dedented to the opener line's indent
 
 [formatting.lines]
-breaks = "keep"     # "keep": only indentation and spacing change
+breaks = "wrap"     # "keep": only indentation and spacing change
                     # "wrap": also break lines longer than softWidth
                     # "normalize": also apply every layout rule below
 softWidth = 100     # 0 or null: none

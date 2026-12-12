@@ -5,8 +5,8 @@ how far a bracket indents, where closing brackets go, which operators get
 spaces. Each rule is one choice in your settings, applied the same way to
 every file.
 
-By default it changes indentation and spacing within lines, and keeps every
-line break where you wrote it:
+By default it changes indentation and spacing within lines, wraps lines
+longer than 100 columns, and keeps every other line break where you wrote it:
 
 ```m2,pane="Before"
 normalize = (v,limit) -> (
@@ -109,10 +109,10 @@ opening bracket or before a closing one go.
 
 `lines.breaks` decides whether the formatter may move line breaks.
 
-`"keep"` (default)
+`"keep"`
 : Line breaks stay where they are; only indentation and spacing change.
 
-`"wrap"`
+`"wrap"` (default)
 : Lines longer than `lines.softWidth` (100) are broken, at the best place
   they offer: after an opening `(` or `{`, then after the outermost commas,
   then before `else`, `then`, `or`, `and`, `<<` or `|`, then after `:=` or
@@ -156,7 +156,7 @@ opts = {
 
 `profile = "core"` (default) is the layout described above. `profile =
 "experimental"` tries out a layout beyond Core's: width 4 with spaces, and
-long lines wrapped. A key you set yourself wins over the profile:
+lambda parameters spaced like other commas. A key you set yourself wins over the profile:
 
 ```toml
 [formatting]

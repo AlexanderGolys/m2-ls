@@ -141,7 +141,7 @@ to every file.
 
 `formatting.profile` (`"core"` or `"experimental"`, default `"core"`)
 : A built-in preset under every key below: `"core"` is the defaults listed
-  here, `"experimental"` four columns with spaces and wrapped lines. Keys set
+  here, `"experimental"` four columns with spaces. Keys set
   explicitly win over the preset. [Profiles](../writing/formatting-profiles.md)
   lists the values of each.
 
@@ -160,7 +160,7 @@ to every file.
 : Whether a line starting with `)`, `}` or `]` keeps the body's indentation,
   or moves back to the line that opened it.
 
-`formatting.lines.breaks` (`"keep"`, `"wrap"` or `"normalize"`, default `"keep"`)
+`formatting.lines.breaks` (`"keep"`, `"wrap"` or `"normalize"`, default `"wrap"`)
 : `"keep"` changes only indentation and spacing; `"wrap"` also breaks lines
   longer than `softWidth`; `"normalize"` also lays out every multi-line
   construct as the `layout` keys say.
@@ -280,7 +280,6 @@ width = 4
 whitespace = "spaces"
 
 [formatting.lines]
-breaks = "wrap"
 softWidth = 90
 ```
 
