@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.12.0 - 2026-12-12
 
 - `~/.m2-ls/M2LS.toml` is no longer read: settings for every project come
   from the editor, and `M2LS.toml` is a project's own file only. Move any
