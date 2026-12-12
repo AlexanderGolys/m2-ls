@@ -6,15 +6,6 @@ use serde_json::{json, Value};
 
 use crate::support::{document_position, position, response_array, DocumentSession};
 
-fn diagnostic_lines(session: &DocumentSession, code: &str) -> Vec<u64> {
-    session
-        .diagnostics()
-        .iter()
-        .filter(|diagnostic| diagnostic["code"] == code)
-        .filter_map(|diagnostic| diagnostic["range"]["start"]["line"].as_u64())
-        .collect()
-}
-
 async fn replace_and_assert_diagnostic(
     session: &mut DocumentSession,
     source: &str,
@@ -618,7 +609,7 @@ async fn control_flow_conditions_require_booleans_without_function_coloring() {
         token_at(&tokens, source, "callable", 1).0,
         session.semantic_token_type("variable")
     );
-    assert_eq!(diagnostic_lines(&session, "T02"), vec![1, 7, 8, 11, 13]);
+    assert_eq!(session.diagnostic_lines("T02"), vec![1, 7, 8, 11, 13]);
 
     session.shutdown().await;
 }
@@ -639,7 +630,7 @@ async fn comparison_conditions_default_to_boolean_unless_a_codomain_is_recorded(
     );
     let session = DocumentSession::open(source).await;
 
-    assert_eq!(diagnostic_lines(&session, "T02"), vec![9]);
+    assert_eq!(session.diagnostic_lines("T02"), vec![9]);
 
     session.shutdown().await;
 }
@@ -654,7 +645,7 @@ async fn unknown_condition_types_remain_possible_booleans() {
     );
     let session = DocumentSession::open(source).await;
 
-    assert_eq!(diagnostic_lines(&session, "T02"), vec![3]);
+    assert_eq!(session.diagnostic_lines("T02"), vec![3]);
 
     session.shutdown().await;
 }
@@ -676,7 +667,7 @@ async fn protected_assignments_follow_symbol_protection_and_local_scope() {
         "ZZ = 7\n",
     );
     let mut session = DocumentSession::open(source).await;
-    assert_eq!(diagnostic_lines(&session, "E13"), vec![1, 2, 2, 5]);
+    assert_eq!(session.diagnostic_lines("E13"), vec![1, 2, 2, 5]);
     for diagnostic in session.diagnostics().iter().filter(|d| d["code"] == "E13") {
         assert_eq!(diagnostic["severity"], 1);
         assert_eq!(diagnostic["source"], "protected-assignment");
@@ -712,8 +703,8 @@ async fn package_rebinding_is_an_error() {
         "Core#\"key\" = 7\n",
     );
     let session = DocumentSession::open(source).await;
-    assert_eq!(diagnostic_lines(&session, "E25"), vec![0, 1]);
-    assert!(diagnostic_lines(&session, "E13").is_empty());
+    assert_eq!(session.diagnostic_lines("E25"), vec![0, 1]);
+    assert!(session.diagnostic_lines("E13").is_empty());
     session.shutdown().await;
 }
 
@@ -737,29 +728,29 @@ async fn library_global_values_keep_class_and_range() {
         "g = () -> (allowableThreads := \"x\")\n",
     );
     let session = DocumentSession::open(source).await;
-    assert_eq!(diagnostic_lines(&session, "E26"), vec![0, 1, 2, 4, 6]);
+    assert_eq!(session.diagnostic_lines("E26"), vec![0, 1, 2, 4, 6]);
     session.shutdown().await;
 }
 
 #[tokio::test]
 async fn primary_code_analyzes_definitions_with_only_core_loaded() {
     let mut session = DocumentSession::open("ZZ = 7\n").await;
-    assert_eq!(diagnostic_lines(&session, "E13"), vec![0]);
+    assert_eq!(session.diagnostic_lines("E13"), vec![0]);
 
     let source = "ZZ = 7\n-- m2-ls: primaryCode\nallowable\n";
     session.replace(source).await;
-    assert!(diagnostic_lines(&session, "E13").is_empty());
+    assert!(session.diagnostic_lines("E13").is_empty());
     let tokens = semantic_tokens(&mut session).await;
     let readonly = session.semantic_token_modifier("readonly");
     assert_eq!(token_at(&tokens, source, "ZZ", 0).1 & readonly, 0);
     assert_eq!(hover_type_at(&mut session, 0, 0).await, "Ring");
 
     session.replace("ZZ = 7\n").await;
-    assert_eq!(diagnostic_lines(&session, "E13"), vec![0]);
+    assert_eq!(session.diagnostic_lines("E13"), vec![0]);
     session
         .replace("-- m2-ls: primaryCode\nneedsPackage \"Core\"\nZZ = 7\n")
         .await;
-    assert!(diagnostic_lines(&session, "E13").is_empty());
+    assert!(session.diagnostic_lines("E13").is_empty());
     session.shutdown().await;
 }
 
@@ -815,7 +806,7 @@ async fn primary_code_resolves_core_names_it_does_not_define() {
         "-- m2-ls: primaryCode\nneeds \"code.m2\"\nf = method()\nf Thing := x -> x\n",
     )
     .await;
-    assert!(diagnostic_lines(&session, "E22").is_empty());
+    assert!(session.diagnostic_lines("E22").is_empty());
     session.shutdown().await;
 }
 
@@ -1269,7 +1260,7 @@ async fn install_method_calls_contribute_explicit_installations() {
         "(String <- Thing) := (left, right) -> left\n",
     ] {
         session.replace(source).await;
-        assert_eq!(diagnostic_lines(&session, "E09"), vec![0]);
+        assert_eq!(session.diagnostic_lines("E09"), vec![0]);
     }
 
     session.shutdown().await;
@@ -1293,7 +1284,7 @@ async fn new_expressions_are_method_installation_heads() {
     session
         .replace("M = new Type\nnew M from ZZ := (value) -> value\n")
         .await;
-    assert_eq!(diagnostic_lines(&session, "E03"), vec![1]);
+    assert_eq!(session.diagnostic_lines("E03"), vec![1]);
     session.shutdown().await;
 }
 
@@ -1307,8 +1298,8 @@ async fn lexical_types_and_operator_methods_respect_scope_and_source_order() {
     );
     let session = DocumentSession::open(source).await;
 
-    assert_eq!(diagnostic_lines(&session, "E03"), Vec::<u64>::new());
-    assert_eq!(diagnostic_lines(&session, "T02"), vec![2]);
+    assert_eq!(session.diagnostic_lines("E03"), Vec::<u64>::new());
+    assert_eq!(session.diagnostic_lines("T02"), vec![2]);
 
     session.shutdown().await;
 }
@@ -1644,7 +1635,7 @@ async fn methods_with_options_install_functions_of_the_option_table() {
             "intersect(String,String) := o -> (x,y) -> x\n",
         ))
         .await;
-    assert_eq!(diagnostic_lines(&session, "E03"), vec![1, 3]);
+    assert_eq!(session.diagnostic_lines("E03"), vec![1, 3]);
     let option_table_arity = session
         .diagnostics()
         .iter()
@@ -1681,8 +1672,8 @@ async fn methods_with_options_install_functions_of_the_option_table() {
             "foo String := local\n",
         ))
         .await;
-    assert_eq!(diagnostic_lines(&session, "E11"), vec![4, 5, 7, 8]);
-    assert_eq!(diagnostic_lines(&session, "E12"), vec![11]);
+    assert_eq!(session.diagnostic_lines("E11"), vec![4, 5, 7, 8]);
+    assert_eq!(session.diagnostic_lines("E12"), vec![11]);
     assert!(!session.diagnostic_codes().contains(&"E03"));
 
     // The codomain is the value of the function receiving the arguments, and
@@ -1898,7 +1889,7 @@ async fn null_return_guards_offer_simplification_hints_and_quick_fixes() {
             .await;
         let action = response_array(&response)
             .iter()
-            .find(|action| action["title"] == "Simplify null-return guard")
+            .find(|action| action["title"] == "Remove redundant `null` from return statement")
             .expect("simplification quick fix");
         assert_eq!(action["kind"], "quickfix");
         assert_eq!(action["isPreferred"], true);
@@ -2196,25 +2187,25 @@ async fn forwarding_callbacks_have_separate_rules_and_quick_fixes() {
         (
             "x -> foo bar x",
             "S28",
-            "Replace lambda with composition",
+            "Replace redundant closure with composition",
             "foo @@ bar",
         ),
         (
             "x -> foo(bar(x))",
             "S28",
-            "Replace lambda with composition",
+            "Replace redundant closure with composition",
             "foo @@ bar",
         ),
         (
             "x -> ((foo (bar((x)))))",
             "S28",
-            "Replace lambda with composition",
+            "Replace redundant closure with composition",
             "foo @@ bar",
         ),
         (
             "accept (x -> foo bar x)",
             "S28",
-            "Replace lambda with composition",
+            "Replace redundant closure with composition",
             "foo @@ bar",
         ),
     ];
@@ -2421,18 +2412,22 @@ async fn expression_simplifications_are_hints_with_quick_fixes() {
         (
             "if not (left == right) then value\n",
             "S16",
-            "Simplify if condition",
+            "Simplify condition",
         ),
         (
             "if outer then one else (if inner then two else three)\n",
             "S17",
             "Flatten nested if into else-if chain",
         ),
-        ("try value then value\n", "S15", "Simplify try"),
+        (
+            "try value then value\n",
+            "S15",
+            "Simplify redundant branches in `try` expression",
+        ),
         (
             "(try f x) ?? 0\n",
             "S33",
-            "Remove `try` redundant under `??`",
+            "Remove duplicated `try` clause applied by `??` operator",
         ),
     ];
     let mut session = DocumentSession::open(cases[0].0).await;
@@ -2576,7 +2571,7 @@ async fn assignment_and_protection_diagnostics_preserve_source_sensitive_analysi
         "[e, f] = (a, b)\n",
     );
     let mut session = DocumentSession::open(source).await;
-    assert_eq!(diagnostic_lines(&session, "X06"), vec![0, 1, 4, 5]);
+    assert_eq!(session.diagnostic_lines("X06"), vec![0, 1, 4, 5]);
 
     session
         .replace("(x, (y, z, z), w) = (1, [2, \"3\"], 3)\n")
@@ -2597,32 +2592,32 @@ async fn assignment_and_protection_diagnostics_preserve_source_sensitive_analysi
     session
         .replace("[x, y] = [ignored; 2, 3]\n[x, y, z] = [, 1,]\n[x, y] = [, 1,]\n")
         .await;
-    assert_eq!(diagnostic_lines(&session, "X06"), vec![2]);
+    assert_eq!(session.diagnostic_lines("X06"), vec![2]);
 
     session
         .replace(
             "(x, y) = 1\n[x, y] := \"aa\"\nz = \"a\"; {x, x} = z\n[a, b] = true\n[x] = \"a\"\nf = z -> ((x, y) := z)\n(x, y) := unknownValue\nvalues = {1, 2}; [x, y] = values\nvalues = (1, 2); [x, y] = values\n[a, [b, c]] = [1, 2]\n",
         )
         .await;
-    assert_eq!(diagnostic_lines(&session, "T01"), vec![0, 1, 2, 3, 9]);
+    assert_eq!(session.diagnostic_lines("T01"), vec![0, 1, 2, 3, 9]);
 
     session
         .replace(
             "x#i := e\n(x+1,y) = (1,2)\n(x+1,y) := (1,2)\n(f()) <- (1)\nsource(String,Number) := peek\np(ZZ, ZZ) := (i, j) -> {i, j}\n",
         )
         .await;
-    assert_eq!(diagnostic_lines(&session, "X05"), vec![0]);
+    assert_eq!(session.diagnostic_lines("X05"), vec![0]);
     // Under `:=` the `x+1` target would have to be an installation, and the
     // literal operand rules that out. Under `=` it is an ordinary assignment to
     // the expression `x+1`, which is valid M2, so line 1 is never reported.
-    assert_eq!(diagnostic_lines(&session, "X04"), vec![2]);
+    assert_eq!(session.diagnostic_lines("X04"), vec![2]);
 
     session
         .replace(
             "x = y\nprotect symbol x\nprotect (if c then symbol x else symbol y)\nprotect (if c then 1 else symbol y)\nprotect (1 + 2)\n",
         )
         .await;
-    assert_eq!(diagnostic_lines(&session, "E06"), vec![2, 3]);
+    assert_eq!(session.diagnostic_lines("E06"), vec![2, 3]);
 
     session.replace("f := x -> x\nx = 1\n").await;
     assert!(!session.diagnostic_codes().contains(&"S02"));
@@ -2635,7 +2630,7 @@ async fn assignment_and_protection_diagnostics_preserve_source_sensitive_analysi
     session.save().await;
     // `:=` declares in the enclosing function, not the branch, so the unread
     // local is reported there.
-    assert_eq!(diagnostic_lines(&session, "S02"), vec![5]);
+    assert_eq!(session.diagnostic_lines("S02"), vec![5]);
 
     session.shutdown().await;
 }
@@ -3738,7 +3733,7 @@ async fn disjoint_method_domains_warn_without_rejecting_uncertain_calls() {
     for (source, expected) in [
         ("f = method()\nf ZZ := x -> x\nf(1,2)\n", true),
         ("f = method()\nf ZZ := x -> x\nf \"text\"\n", true),
-        ("f = method()\nf ZZ := x -> x\nf mystery()\n", false),
+        ("f = method()\nf ZZ := x -> x\nf mystery()\n", true),
         (
             "f = method()\nf ZZ := x -> x\nf(if condition then 1 else \"text\")\n",
             false,
@@ -3759,6 +3754,22 @@ async fn disjoint_method_domains_warn_without_rejecting_uncertain_calls() {
         ("ideal true\n", true),
         ("binomial(1,2,3)\n", true),
         ("f = x -> x\nf \"text\"\n", false),
+        // A function body dispatches when it is called, after later installations.
+        (
+            "f = method()\nf String := s -> s\nh = () -> f 3\nf QQ := n -> n\n",
+            true,
+        ),
+        (
+            "f = method()\nf String := s -> s\nh = () -> f 3\nf ZZ := n -> n\n",
+            false,
+        ),
+        (
+            "T = new Type of HashTable\nl = () -> (new T) - (new T)\nT - T := (a, b) -> a\n",
+            false,
+        ),
+        // A top-level branch runs where it is written, before later rebindings.
+        ("x = 1\nif true then x + 1\nx = \"s\"\n", false),
+        ("x = \"s\"\nif true then x + 1\nx = 1\n", true),
     ] {
         replace_and_assert_diagnostic(&mut session, source, "T05", expected).await;
     }
@@ -4311,9 +4322,10 @@ async fn test_block_code_is_analyzed_as_a_session_that_loaded_the_package() {
     session.replace(&broken).await;
     session.save().await;
     assert!(
-        diagnostic_lines(&session, "X01")
+        session
+            .diagnostic_lines("X01")
             .iter()
-            .chain(&diagnostic_lines(&session, "X02"))
+            .chain(&session.diagnostic_lines("X02"))
             .any(|line| (5..=7).contains(line)),
         "a syntax error in a TEST block is reported in it: {:?}",
         session.diagnostics()
@@ -4333,7 +4345,7 @@ async fn an_instance_of_a_type_parameter_has_no_deducible_codomain() {
     );
     let mut session = DocumentSession::open(source).await;
     assert!(
-        diagnostic_lines(&session, "T03").is_empty(),
+        session.diagnostic_lines("T03").is_empty(),
         "`T` is a parameter, not a type name: {:?}",
         session.diagnostics()
     );
@@ -4355,7 +4367,7 @@ async fn a_codomain_known_only_at_run_time_is_not_suggested_as_an_annotation() {
     );
     let mut session = DocumentSession::open(source).await;
     assert!(
-        diagnostic_lines(&session, "T03").is_empty(),
+        session.diagnostic_lines("T03").is_empty(),
         "`T` is a parameter, so no annotation can name it: {:?}",
         session.diagnostics()
     );
@@ -4377,7 +4389,7 @@ async fn an_installation_of_a_library_method_inherits_its_typical_value() {
     );
     let session = DocumentSession::open(source).await;
     assert!(
-        diagnostic_lines(&session, "T03").is_empty(),
+        session.diagnostic_lines("T03").is_empty(),
         "`toString` already has the typical value `String`: {:?}",
         session.diagnostics()
     );
@@ -4714,8 +4726,8 @@ async fn ring_subscripts_evaluate_to_inline_values_and_bound_errors() {
         ]
     );
 
-    assert_eq!(diagnostic_lines(&session, "E14"), vec![4, 6, 10]);
-    assert_eq!(diagnostic_lines(&session, "E15"), vec![8]);
+    assert_eq!(session.diagnostic_lines("E14"), vec![4, 6, 10]);
+    assert_eq!(session.diagnostic_lines("E15"), vec![8]);
     let messages = session
         .diagnostics()
         .iter()
@@ -4762,13 +4774,13 @@ async fn inline_values_respect_requested_ranges_after_cell_relocation() {
 async fn parse_diagnostics_follow_malformed_cells_across_edits() {
     let source = "a = 1\nf = x -> (x + )\nb = 2\n";
     let mut session = DocumentSession::open(source).await;
-    assert_eq!(diagnostic_lines(&session, "X01"), vec![1]);
+    assert_eq!(session.diagnostic_lines("X01"), vec![1]);
     session.replace(&format!("-- α\n{source}")).await;
-    assert_eq!(diagnostic_lines(&session, "X01"), vec![2]);
+    assert_eq!(session.diagnostic_lines("X01"), vec![2]);
     session
         .replace("-- α\na = 1\nf = x -> (x + 1)\nb = 2\n")
         .await;
-    assert!(diagnostic_lines(&session, "X01").is_empty());
+    assert!(session.diagnostic_lines("X01").is_empty());
     session.shutdown().await;
 }
 
@@ -4847,10 +4859,10 @@ async fn typed_ring_values_follow_aliases_across_document_revisions() {
             values.contains(&(shift + 2, format!("A_1 = {expected}"))),
             "{values:?}"
         );
-        assert!(diagnostic_lines(&session, "E14").is_empty());
+        assert!(session.diagnostic_lines("E14").is_empty());
     }
     session.replace(&format!("-- α\nR = QQ[y_0]\n{body}")).await;
-    assert_eq!(diagnostic_lines(&session, "E14"), vec![3]);
+    assert_eq!(session.diagnostic_lines("E14"), vec![3]);
     session.shutdown().await;
 }
 
@@ -5663,7 +5675,7 @@ async fn constructor_shorthand_has_one_rule_per_metaclass() {
     let mut session = DocumentSession::open(source).await;
     for (code, lines) in [("S19", vec![3, 9]), ("S20", vec![4]), ("S21", vec![5])] {
         assert_eq!(
-            diagnostic_lines(&session, code),
+            session.diagnostic_lines(code),
             lines,
             "{:?}",
             session.diagnostics()
@@ -5845,7 +5857,7 @@ Description
 async fn unresolved_documentation_references_are_errors_in_any_file() {
     let source = "f = x -> x\ndoc ///\nKey\n  f\nSeeAlso\n  f\n  missingPage\n///\n";
     let session = DocumentSession::open(source).await;
-    assert_eq!(diagnostic_lines(&session, "D05"), vec![6]);
+    assert_eq!(session.diagnostic_lines("D05"), vec![6]);
     session.shutdown().await;
 }
 
@@ -5853,7 +5865,7 @@ async fn unresolved_documentation_references_are_errors_in_any_file() {
 async fn a_package_that_loads_files_still_defines_its_own_name_as_a_key() {
     let source = "newPackage \"P\"\nload \"./other.m2\"\nbeginDocumentation()\ndoc ///\nKey\n  P\nHeadline\n  the package\n///\n";
     let session = DocumentSession::open(source).await;
-    assert!(diagnostic_lines(&session, "D05").is_empty());
+    assert!(session.diagnostic_lines("D05").is_empty());
     let mut session = session;
     let tokens = semantic_tokens(&mut session).await;
     let package = session.semantic_token_type("namespace");
@@ -6053,7 +6065,7 @@ async fn redundant_method_codomains_are_fixed_across_all_domains() {
         "specNet Package := SpecNet => value -> word(toString value, Package)\n",
     );
     let mut session = DocumentSession::open(source).await;
-    assert_eq!(diagnostic_lines(&session, "S27"), vec![1, 2, 3, 4]);
+    assert_eq!(session.diagnostic_lines("S27"), vec![1, 2, 3, 4]);
     let uri = session.uri().to_string();
     let diagnostics = session.diagnostics().to_vec();
     let response = session

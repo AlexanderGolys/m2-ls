@@ -48,7 +48,9 @@ SYNTAX_ERROR {
         severity: ERROR,
     }
 
+
     /// A token the grammar expected but did not find, such as an `if` that
+    ///
     /// ends after `then`.
     ///
     /// ```m2
@@ -531,7 +533,8 @@ RING_VARIABLE_NAMING {
     }
 
     /// A method installed on something that does not dispatch to it: a plain
-    /// function rather than a `method()`, the binary form of `??`, a `<-`
+    /// function rather than a `method()`, a mutable hash table that is no
+    /// type, which no value has as its class, the binary form of `??`, a `<-`
     /// method for anything but one non-symbol type, or an operator the
     /// interpreter evaluates itself for the operand classes. M2 evaluates
     /// `x <- v` by assigning a symbol `x` directly and otherwise calling the
@@ -722,6 +725,24 @@ SINGLE_TYPE_DISPATCH {
         code: "E27",
         name: "single-type-dispatch",
         severity: WARNING,
+    }
+
+    /// An installation dispatching on a value Macaulay2 cannot record a method
+    /// in: one that is no mutable hash table, such as a number, a string, a
+    /// list, or an immutable table such as a module, which is an instance of
+    /// `ImmutableType`. The installation fails when it runs. Install the
+    /// method for a type, such as the class of the value.
+    ///
+    /// ```m2
+    /// f = method()
+    /// f 3 := n -> n
+    /// M = ZZ^2
+    /// f M := v -> v
+    /// ```
+INSTALL_DOMAIN_REFUSED {
+        code: "E28",
+        name: "install-domain-refused",
+        severity: ERROR,
     }
 
     /// A sum, difference or product of matrices whose dimensions the program

@@ -92,7 +92,7 @@ preferred quick fix; disabling its hint leaves the rewrite available as a
 refactor. Redundant control parentheses have their own hint, `S03`. Raw-string
 conversion is a refactor without a diagnostic.
 
-**Simplify null-return guard** — `S11`
+**Remove redundant `null` from return statement** — `S11`
 : An early-return guard, `if x === null then return y;`, becomes
   `x ?? return y;` when the conditional's result is unused and it has no
   `else` branch. For example, inside a function:
@@ -151,7 +151,7 @@ An operand is dropped only when evaluating it has no effect: it reads names
 and literals and applies library functions the evaluation knows. `ready() and
 true` becomes `ready()`, while `ready() and false` keeps its call.
 
-**Replace lambda with composition** — `S28`
+**Replace redundant closure with composition** — `S28`
 : `x -> foo bar x` → `foo @@ bar`; `x -> foo(bar(x))` has the same rewrite.
   Both calls must be unary and use lowercase function names independent of
   the parameter. Parentheses are preserved where an enclosing call or operator
@@ -192,17 +192,17 @@ surrounding expression's precedence. Constructions with an explicit `of`
 clause keep their original form. Review custom call-method overrides: a custom
 metaclass can normalize the argument differently from direct `new` construction.
 
-**Simplify try** — `S15`
+**Simplify redundant branches in `try` expression** — `S15`
 : `try value then value` → `try value`;
   `try value then result else null` → `try value then result`.
 
-**Remove `try` redundant under `??`** — `S33`
+**Remove duplicated `try` clause applied by `??` operator** — `S33`
 : `(try f x) ?? y` → `f x ?? y`. An error in `f x` yields `y` in both forms:
   the `try` turns it into `null`, and `??` itself catches it. A left side
   looser than `??` keeps its parentheses: `(try (a or b)) ?? 0` →
   `(a or b) ?? 0`.
 
-**Simplify if condition** — `S16`
+**Simplify condition** — `S16`
 : `if not (left == right) then …` → `if left != right then …`. A negation is
   only pushed inward when the result is genuinely simpler:
   `not linkStyles#?style` is left alone.
@@ -432,3 +432,47 @@ is not offered for a page with a `BaseFunction` outside a `SYNOPSIS`, a headline
 or usage that is not a string literal, a `Key`, `SeeAlso` or `Subnodes` list
 computed by a function such as `apply`, an item name holding `:` or `=>`, or text
 that contains `///` or starts a line with `--`.
+
+## Pasting package skeletons { #paste-commands }
+
+Five commands paste the skeletons a new package starts from. They are
+commands rather than code actions, so they stay out of the way while you
+edit; a file holding nothing but whitespace and comments offers all five as
+code actions too, each invoking its command at the cursor.
+
+| Action | Command | Pastes |
+| --- | --- | --- |
+| **Paste packageTemplate** | `m2-ls.pastePackageTemplate` | SimpleDoc's `packageTemplate`: a whole package with empty fields, named after the file |
+| **Paste example package** | `m2-ls.pasteExamplePackage` | `FirstPackage`, the small complete package Macaulay2 ships as its example |
+| **Paste docExample** | `m2-ls.pasteDocExample` | SimpleDoc's `docExample`: a filled-in `doc` node using every section |
+| **Paste docTemplate** | `m2-ls.pasteDocTemplate` | SimpleDoc's `docTemplate`: a `doc` node with every section left empty |
+| **Paste testExample** | `m2-ls.pasteTestExample` | SimpleDoc's `testExample`: a `TEST` holding one assertion |
+
+Send `workspace/executeCommand` with one argument, the cursor receiving the
+text in the shape of a `TextDocumentPositionParams`:
+
+```json
+{
+  "command": "m2-ls.pasteDocTemplate",
+  "arguments": [{
+    "textDocument": {"uri": "file:///home/user/projects/MyPackage/MyPackage.m2"},
+    "position": {"line": 12, "character": 0}
+  }]
+}
+```
+
+The server inserts the text through `workspace/applyEdit` and returns the
+client's answer, `{"applied": true}` once the edit is in the buffer. In Neovim
+the argument is what `vim.lsp.util.make_position_params` builds:
+
+```lua
+vim.lsp.get_clients({ name = "m2-ls", bufnr = 0 })[1]:exec_cmd({
+  title = "Paste docTemplate",
+  command = "m2-ls.pasteDocTemplate",
+  arguments = { vim.lsp.util.make_position_params(0, "utf-16") },
+})
+```
+
+The skeletons are compiled into the server, so no Macaulay2 installation is
+needed. Pasted into `Foo.m2`, the package template reads `newPackage("Foo", …)`,
+as a package has to be named after its file.

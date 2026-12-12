@@ -30,5 +30,5 @@ Claude unasked, worded as the fix:
 ## Configuration
 
 The plugin sends no settings, so the server reads its
-[configuration files](configuration.md#delivery): the global
-`~/.m2-ls/M2LS.toml`, then `M2LS.toml` in the workspace root.
+[configuration file](configuration.md#delivery): `M2LS.toml` in the
+workspace root.

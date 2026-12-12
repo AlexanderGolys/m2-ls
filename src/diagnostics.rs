@@ -32,7 +32,7 @@ mod checks;
 pub mod rewrites;
 pub mod suppression;
 
-pub use checks::{collect, collect_located, DiagnosticInputs};
+pub use checks::{collect, collect_located, DiagnosticInputs, LiveUpdate};
 
 use serde::{Deserialize, Deserializer};
 use tower_lsp::lsp_types::{

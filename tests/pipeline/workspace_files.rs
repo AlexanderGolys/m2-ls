@@ -8,7 +8,9 @@ use std::fs;
 use serde_json::{json, Value};
 use tower_lsp::lsp_types::Url;
 
-use crate::support::{document_position, position, response_array, LspProcess, TestWorkspace};
+use crate::support::{
+    diagnostic_lines, document_position, position, response_array, LspProcess, TestWorkspace,
+};
 
 const UNLOADABLE_FILE: &str = "E17";
 
@@ -807,14 +809,12 @@ async fn nonpackage_loaders_do_not_supply_ambient_values() {
     let mut server = LspProcess::spawn().await;
     server.initialize(&workspace.root_uri()).await;
     let opened = server.open_document(&fragment, source).await;
-    let unresolved = response_array(&opened["params"]["diagnostics"])
-        .iter()
-        .filter(|diagnostic| diagnostic["code"] == "E22")
-        .collect::<Vec<_>>();
-    assert_eq!(unresolved.len(), 3, "{opened}");
-    assert!(unresolved
-        .iter()
-        .all(|diagnostic| diagnostic["severity"] == 1));
+    let diagnostics = response_array(&opened["params"]["diagnostics"]);
+    assert_eq!(
+        diagnostic_lines(diagnostics, "S31"),
+        vec![0, 1, 2],
+        "{opened}"
+    );
     let definition = server
         .request(
             "textDocument/definition",
@@ -842,12 +842,8 @@ async fn package_contexts_observe_include_order_and_file_local_boundaries() {
     let mut server = LspProcess::spawn().await;
     server.initialize(&workspace.root_uri()).await;
     let opened = server.open_document(&fragment, source).await;
-    let lines = response_array(&opened["params"]["diagnostics"])
-        .iter()
-        .filter(|diagnostic| diagnostic["code"] == "E22")
-        .map(|diagnostic| diagnostic["range"]["start"]["line"].as_u64().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(lines, vec![1, 2], "{opened}");
+    let diagnostics = response_array(&opened["params"]["diagnostics"]);
+    assert_eq!(diagnostic_lines(diagnostics, "S31"), vec![1, 2], "{opened}");
     server.shutdown().await;
 }
 
@@ -890,14 +886,9 @@ async fn source_imports_activate_in_source_order() {
     server.initialize(&workspace.root_uri()).await;
     let opened = server.open_document(&workspace.uri, source).await;
     let diagnostics = response_array(&opened["params"]["diagnostics"]);
-    let lines = |code: &str| {
-        diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic["code"] == code)
-            .map(|diagnostic| diagnostic["range"]["start"]["line"].as_u64().unwrap())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(lines("E22"), vec![0, 1], "{opened}");
+    let lines = |code| diagnostic_lines(diagnostics, code);
+    assert_eq!(lines("S31"), vec![0], "{opened}");
+    assert_eq!(lines("E22"), vec![1], "{opened}");
     assert_eq!(lines("S19"), vec![4], "{opened}");
     assert!(
         lines("E13").is_empty(),
@@ -911,7 +902,7 @@ async fn source_imports_activate_in_source_order() {
 async fn project_settings_reload_and_explicit_client_values_take_precedence() {
     let workspace = TestWorkspace::new("");
     let config = workspace.write_file("M2LS.toml", "[diagnostics]\nenabled = false\n");
-    let source = "unknownCallee 1\n";
+    let source = "x = new Missing\n";
     let mut server = LspProcess::spawn().await;
     server.initialize(&workspace.root_uri()).await;
     let opened = server.open_document(&workspace.uri, source).await;
@@ -948,7 +939,7 @@ async fn project_settings_reload_and_explicit_client_values_take_precedence() {
     let hover = server
         .request(
             "textDocument/hover",
-            document_position(&workspace.uri, position(source, "unknownCallee", 0)),
+            document_position(&workspace.uri, position(source, "Missing", 0)),
         )
         .await;
     assert!(hover.is_null() || hover.is_object());

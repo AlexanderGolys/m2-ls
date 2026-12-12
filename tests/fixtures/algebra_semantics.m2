@@ -17,4 +17,8 @@ Q = R/I
 M = Q^2
 J = ideal(x, y)
 N = M/J
+x Core$and y
+
+stopIfError
+version
 

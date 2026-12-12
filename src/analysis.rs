@@ -18,7 +18,7 @@ mod first_pass;
 mod installation;
 
 pub use control_flow::{ControlTransfer, ControlTransferTarget, LoopStatement};
-pub use inference::syntax::{InfixSyntax, MethodConstructor};
+pub use inference::syntax::{InfixSyntax, MethodConstructor, OperatorSyntax};
 pub use installation::MethodDeclarationOption;
 mod inference;
 mod known_value;
@@ -862,12 +862,11 @@ impl Analysis {
     ) -> Option<BindingId> {
         let mut curr = Some(scope_idx);
         while let Some(idx) = curr {
-            // In the use's own scope a binding governs only from its definition
-            // onward: a use textually before a local `:=` sees the outer binding,
-            // not the not-yet-declared local. Ancestor scopes are closures
-            // evaluated at call time, after the file is fully read, so a forward
-            // reference to an outer name defined later still resolves to it.
-            let constrain_to_prior = idx == scope_idx;
+            // A binding governs only from its definition onward, unless a
+            // function between the use and the binding's scope defers the use
+            // to call time: then a forward reference to an outer name defined
+            // later still resolves to it.
+            let constrain_to_prior = !scopes.defers(scope_idx, idx);
             let binding_id = self
                 .registry
                 .bindings_by_name
@@ -1025,7 +1024,7 @@ impl Analysis {
         let binding = self.binding(binding_id)?;
         let mut curr = Some(scope_idx);
         while let Some(idx) = curr {
-            let constrain_to_prior = idx == scope_idx;
+            let constrain_to_prior = !self.registry.scopes.defers(scope_idx, idx);
             if let Some(state) = binding
                 .states
                 .iter()
@@ -1148,19 +1147,35 @@ impl Analysis {
             .filter_map(|installation| installation.method.codomain.as_ref())
     }
 
-    /// Source installations for the selected callable that are effective at this source position.
+    /// Whether code at `position` runs at call time of a function, so after
+    /// any later line of the file may have run: `f 3` in `h = () -> f 3`
+    /// reaches the methods of `f` installed below it.
+    pub fn runs_at_call_time(&self, position: Position) -> bool {
+        self.find_scope_at(position)
+            .is_some_and(|scope| self.registry.scopes.runs_at_call_time(scope))
+    }
+
+    /// Whether a function body lies within `range`.
+    pub fn has_function_within(&self, range: TextRange) -> bool {
+        self.registry.scopes.has_function_within(range)
+    }
+
+    /// Source installations for the selected callable that are effective at
+    /// this source position. Dispatch looks methods up when the call runs, so
+    /// a call in a function body reaches installations written after it.
     fn method_installations_for_at<'a>(
         &'a self,
         function: &FunctionInfo,
         position: Position,
     ) -> Vec<&'a MethodInstallation> {
+        let at_call_time = self.runs_at_call_time(position);
         let mut installations = Vec::new();
         for installation in function
             .installations
             .iter()
             .rev()
             .filter_map(|id| self.method_installation(*id))
-            .filter(|installation| installation.span.start <= position)
+            .filter(|installation| at_call_time || installation.span.start <= position)
         {
             if !installations.iter().any(|installed: &&MethodInstallation| {
                 installed.method.domain == installation.method.domain

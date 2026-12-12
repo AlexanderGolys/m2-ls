@@ -88,7 +88,7 @@ your build system or CI script.
 
 ## Settings
 
-Both tools load `~/.m2-ls/M2LS.toml`, then the nearest ancestor `M2LS.toml`
+Both tools load the nearest ancestor `M2LS.toml`
 of the input file (the current directory for stdin). Pass `--config settings.json`
 or `--config settings.toml` to overlay explicit settings. These use the same
 groups as the server, including `diagnostics` and `formatting`:

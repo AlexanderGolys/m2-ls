@@ -1,6 +1,8 @@
 //! Typed structural queries shared by expression inference and call handling.
 
-use crate::analysis::{MethodDeclarationOption, MethodOptions};
+use crate::analysis::{MethodDeclarationOption, MethodOptions, Operator};
+use crate::macaulay2::Macaulay2Conventions;
+use crate::object_registry::{ObjectName, OperatorForm};
 use crate::syntax::ExpressionSyntax;
 use crate::typesystem::TypeRole;
 use m2_syn::{nodes::*, Span, Spanned};
@@ -81,6 +83,87 @@ impl MethodConstructor for ExprBinary {
         (self.method_class()? == TypeRole::MethodFunctionSingle
             && dispatch.symbol_name() == Some(TypeRole::Type.object_name().name()))
         .then_some(dispatch)
+    }
+}
+
+/// An expression applying an operator, as dispatch sees it: `a + b` applies
+/// `+` to `(a, b)`, `f x` applies `SPACE` to `(f, x)`, `- a` applies prefix
+/// `-` to `(a)` and `n !` postfix `!` to `(n)`.
+pub struct OperatorApplication<'ast> {
+    /// The operator and the form it is written in.
+    pub operator: Operator,
+    /// The operands, in dispatch order.
+    pub operands: Vec<&'ast Expr>,
+    /// The first and last expression of the source showing the application:
+    /// the operator with the values beside it. A chain of the same operator
+    /// shows only its element nearest the operator, so the second `|` of
+    /// `a | "(" | x`, applied to `(a | "(", x)`, shows as `"(" | x`.
+    pub extent: (&'ast Expr, &'ast Expr),
+}
+
+/// Recognizes the operator an expression applies.
+pub trait OperatorSyntax {
+    /// The operator application the expression is; `None` for any other
+    /// expression.
+    fn operator_application(&self) -> Option<OperatorApplication<'_>>;
+}
+
+impl OperatorSyntax for Expr {
+    fn operator_application(&self) -> Option<OperatorApplication<'_>> {
+        let (token, form, operands, extent) = match self {
+            Self::Binary(binary) => (
+                match binary.op {
+                    BinaryOperator::Space(_) => Macaulay2Conventions::APPLICATION_OPERATOR,
+                    _ => binary.op.spelling(),
+                },
+                OperatorForm::Binary,
+                vec![&*binary.left, &*binary.right],
+                (
+                    binary.left.chain_element(binary, |link| &link.right),
+                    binary.right.chain_element(binary, |link| &link.left),
+                ),
+            ),
+            Self::Prefix(prefix) => (
+                prefix.op.spelling(),
+                OperatorForm::Prefix,
+                vec![&*prefix.expr],
+                (self, self),
+            ),
+            Self::Postfix(postfix) => (
+                postfix.op.spelling(),
+                OperatorForm::Postfix,
+                vec![&*postfix.expr],
+                (self, self),
+            ),
+            _ => return None,
+        };
+        Some(OperatorApplication {
+            operator: Operator {
+                token: ObjectName::new(token),
+                form,
+            },
+            operands,
+            extent,
+        })
+    }
+}
+
+/// Walks chains of one binary operator, as the parser associates them.
+trait OperatorChain {
+    /// The element of `operator`'s chain this operand ends in on the side
+    /// `toward` follows: in `a | b | c`, the left operand `a | b` of the
+    /// outer `|` ends in `b` toward its right.
+    fn chain_element(&self, operator: &ExprBinary, toward: fn(&ExprBinary) -> &Expr) -> &Expr;
+}
+
+impl OperatorChain for Expr {
+    fn chain_element(&self, operator: &ExprBinary, toward: fn(&ExprBinary) -> &Expr) -> &Expr {
+        match self {
+            Self::Binary(link) if link.op.spelling() == operator.op.spelling() => {
+                toward(link).chain_element(operator, toward)
+            }
+            _ => self,
+        }
     }
 }
 

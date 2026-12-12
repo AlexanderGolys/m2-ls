@@ -14,6 +14,7 @@ use tower_lsp::lsp_types::{Position, Range as TextRange};
 use serde::Deserialize;
 use std::{collections::HashMap, iter};
 
+use crate::interpreter_operators::InterpreterOperatorDomains;
 use crate::macaulay2::Macaulay2Conventions;
 use crate::object_registry::{ObjectId, ObjectName, OperatorForm, TypeData, TypeId};
 use corpus::{
@@ -439,9 +440,20 @@ impl BuiltinIndex {
                     let is_operator = raw.kind == "operator";
                     let default_class = if is_operator { "Keyword" } else { "Function" };
                     let mut record = base_record(object_id, &mut raw, keys, default_class);
+                    let interpreter_domains = if is_operator {
+                        InterpreterOperatorDomains::get().domains(&record.name)
+                    } else {
+                        &[]
+                    };
+                    let interpreted = interpreter_domains.iter().map(|domain| PendingMethodTypes {
+                        domain: domain.clone(),
+                        codomain: None,
+                        options: None,
+                    });
                     let methods =
                         raw.methods
                             .into_iter()
+                            .filter(|method| !method.is_no_method_fallback())
                             .map(|method| PendingMethodTypes {
                                 domain: method.domain.into_iter().map(ObjectName).collect(),
                                 codomain: concrete_type_reference(method.typical_value.as_deref()),
@@ -454,6 +466,7 @@ impl BuiltinIndex {
                                             .collect()
                                     }),
                             })
+                            .chain(interpreted)
                             .collect();
                     let kind = match raw.kind.as_str() {
                         "function" => CallableKind::Function,

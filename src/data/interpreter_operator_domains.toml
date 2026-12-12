@@ -1,0 +1,21 @@
+# Operand types the Macaulay2 interpreter evaluates itself, by operator, for
+# operator forms whose other operands dispatch only through installed methods.
+# Core installs for every flexible form a `Thing` method raising "no method
+# for …", which the index drops, so a domain the interpreter accepts without
+# any method must be listed here, or its operations would read as errors. One
+# domain per line, its length the arity of the form.
+#
+# Found against Macaulay2 1.26.06 by replacing those fallbacks with a sentinel
+# and evaluating every flexible form on values of ZZ, QQ, RR, CC, RRi, CCi,
+# String, Symbol, List, Sequence, Array, Boolean, Net, Function, HashTable,
+# MutableList and null: only these reach a value with neither an installed
+# method nor the sentinel. `x and y` and `x or y` reach one too when `x`
+# decides them, but their operands are Boolean, as the documentation says.
+
+[domains]
+# `2 ^ 3`: the power of any two numbers, intervals included.
+"^" = [["Number", "Number"]]
+# `x ? y` orders two values of one class, which no domain expresses.
+"?" = [["Thing", "Thing"]]
+# `x ?? y` catches the errors of `x`, so any operands do; `?? null` is `null`.
+"??" = [["Thing", "Thing"], ["Nothing"]]

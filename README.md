@@ -101,9 +101,8 @@ in `primaryCode` mode, without automatic imports of prelude packages.
 
 ## Configuration
 
-Settings merge from `~/.m2-ls/M2LS.toml`, then the workspace root's `M2LS.toml`,
-then explicit editor settings. On Windows, the global directory lives under
-`%USERPROFILE%`. An empty project file can serve as an editor root marker,
+Settings merge from the workspace root's `M2LS.toml`, then explicit editor
+settings; there is no global file. An empty project file can serve as an editor root marker,
 alongside `.git`. Standalone tools use the nearest project configuration and
 accept `--config` for explicit overrides.
 
@@ -331,6 +330,20 @@ as the working directory. They run only when invoked; analysis never runs them.
 Results contain `success`, `exitCode`, `stdout`, and `stderr`. Processes use normal
 M2 initialization. Cells do not retain definitions between invocations. Package
 installation and documentation generation are not currently implemented.
+
+### Paste commands
+
+Each inserts a skeleton at the cursor through `workspace/applyEdit`, given one
+`TextDocumentPositionParams` argument (`textDocument.uri`, `position`). A file
+with no code yet also offers them as code actions.
+
+| Command | Pastes |
+| --- | --- |
+| `m2-ls.pastePackageTemplate` | SimpleDoc's `packageTemplate`, named after the file |
+| `m2-ls.pasteExamplePackage` | `FirstPackage`, Macaulay2's example package |
+| `m2-ls.pasteDocExample` | SimpleDoc's `docExample` |
+| `m2-ls.pasteDocTemplate` | SimpleDoc's `docTemplate` |
+| `m2-ls.pasteTestExample` | SimpleDoc's `testExample` |
 
 
 ## Command-line tools

@@ -5,7 +5,9 @@ use std::env;
 use serde_json::{json, Value};
 use tower_lsp::lsp_types::Url;
 
-use crate::support::{document_position, position, response_array, LspProcess, TestWorkspace};
+use crate::support::{
+    document_position, position, response_array, DocumentSession, LspProcess, TestWorkspace,
+};
 
 const SOURCE: &str = include_str!("../fixtures/capability_spectrum.m2");
 
@@ -418,7 +420,7 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
         action_titles(&ordered_actions),
         [
             "Simplify unnecessary null branch",
-            "Simplify if condition",
+            "Simplify condition",
             "Disable S05 on this line",
             "Disable S05 in this file",
             "Disable S16 on this line",
@@ -501,31 +503,31 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
             "Convert to raw string",
             "///a\nb\tc\"///",
         ),
-        ("tryEcho", "Simplify try", "try tryEcho"),
+        ("tryEcho", "Simplify redundant branches in `try` expression", "try tryEcho"),
         (
             "tryResult",
-            "Simplify try",
+            "Simplify redundant branches in `try` expression",
             "try tryValue then tryResult",
         ),
-        ("bareTryValue", "Simplify try", "try bareTryValue"),
+        ("bareTryValue", "Simplify redundant branches in `try` expression", "try bareTryValue"),
         (
             "simpleLeft",
-            "Simplify if condition",
+            "Simplify condition",
             "if simpleLeft != simpleRight then simpleValue",
         ),
         (
             "unequalLeft",
-            "Simplify if condition",
+            "Simplify condition",
             "if unequalLeft == unequalRight then unequalThen else unequalElse",
         ),
         (
             "lessLeft",
-            "Simplify if condition",
+            "Simplify condition",
             "if lessLeft >= lessRight then lessValue",
         ),
         (
             "doubleNotValue",
-            "Simplify if condition",
+            "Simplify condition",
             "if doubleNotValue then doubleNotResult",
         ),
     ] {
@@ -586,8 +588,11 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
         ("a\\nb\"", "Convert to raw string"),
         ("a\\/\\/\\/b", "Convert to raw string"),
         ("\\101\\102\\103", "Convert to raw string"),
-        ("exceptValue", "Simplify try"),
-        ("simpleCondition", "Simplify if condition"),
+        (
+            "exceptValue",
+            "Simplify redundant branches in `try` expression",
+        ),
+        ("simpleCondition", "Simplify condition"),
     ] {
         let actions =
             code_actions_at(&mut server, &workspace.uri, needle, &document_diagnostics).await;
@@ -1992,4 +1997,60 @@ async fn catalog_can_be_disabled_before_loading_builtin_metadata() {
         );
         server.shutdown().await;
     }
+}
+
+/// A file with no code yet is offered the five paste commands, and running
+/// one asks the client to insert its skeleton at the cursor.
+#[tokio::test]
+async fn paste_commands_are_offered_in_a_blank_file_and_insert_their_skeleton() {
+    let cursor = json!({"line": 1, "character": 0});
+    let mut session = DocumentSession::open("-- nothing but a comment\n").await;
+    let request = json!({
+        "textDocument": {"uri": session.uri()},
+        "range": {"start": cursor, "end": cursor},
+        "context": {"diagnostics": []}
+    });
+    let actions = session
+        .request("textDocument/codeAction", request.clone())
+        .await;
+    let titles = response_array(&actions)
+        .iter()
+        .map(|action| action["title"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        titles,
+        [
+            "Paste packageTemplate",
+            "Paste example package",
+            "Paste docExample",
+            "Paste docTemplate",
+            "Paste testExample"
+        ]
+    );
+
+    let command = &actions[0]["command"];
+    assert_eq!(command["command"], "m2-ls.pastePackageTemplate");
+    let response = session
+        .request(
+            "workspace/executeCommand",
+            json!({"command": command["command"], "arguments": command["arguments"]}),
+        )
+        .await;
+    assert_eq!(response["applied"], true);
+    let insertion = &session.applied_edits()[0]["changes"][session.uri()][0];
+    assert_eq!(insertion["range"], json!({"start": cursor, "end": cursor}));
+    let package = Url::parse(session.uri()).unwrap().to_file_path().unwrap();
+    let package = package.file_stem().unwrap().to_str().unwrap();
+    assert!(insertion["newText"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("newPackage(\n    \"{package}\",")));
+
+    session.replace("x = 1\n").await;
+    let actions = session.request("textDocument/codeAction", request).await;
+    assert!(
+        !actions.to_string().contains("Paste"),
+        "a file with code keeps the commands out of its actions: {actions}"
+    );
+    session.shutdown().await;
 }

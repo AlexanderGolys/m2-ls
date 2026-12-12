@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 
 use super::OptionPassing;
+use crate::macaulay2::Macaulay2Conventions;
 use these_macros_should_be_illegal::forall;
 
 /// Deserialize every non-empty physical line in a generated JSONL corpus.
@@ -126,6 +127,20 @@ pub struct RawMethod {
     pub options: Vec<RawOptionSpec>,
     /// How this method receives its options, when the corpus knows.
     pub option_passing: Option<OptionPassing>,
+    /// The span of the installed function on the extraction machine.
+    pub source_location: Option<RawSourceLocation>,
+}
+
+impl RawMethod {
+    /// Whether the method is one of Core's fallbacks standing for the absence
+    /// of any method, [`Macaulay2Conventions::NO_METHOD_FALLBACK_SOURCE`].
+    pub fn is_no_method_fallback(&self) -> bool {
+        self.source_location.as_ref().is_some_and(|location| {
+            location
+                .filename
+                .ends_with(Macaulay2Conventions::NO_METHOD_FALLBACK_SOURCE)
+        })
+    }
 }
 
 /// Wire representation of one callable option specification.

@@ -29,6 +29,7 @@ use crate::workspace_index::{WorkspaceDefinitionKnowledge, WorkspaceIndex};
 
 use super::formatting::format_action_edit;
 use super::inlining::{Inlining, LoadedFiles};
+use super::paste_commands::PasteCommand;
 
 /// The fewest escapes that make a string literal worth writing raw.
 const RAW_STRING_MIN_ESCAPES: usize = 3;
@@ -174,19 +175,19 @@ fn rewrite_title(site: &RewriteSite<'_>) -> &'static str {
         RewriteKind::Coalescence => "Use `??` coalescence",
         RewriteKind::InlinedNullBinding => "Inline null-tested local with `??`",
         RewriteKind::MappingComposition => "Simplify mapped composition",
-        RewriteKind::LambdaComposition => "Replace lambda with composition",
+        RewriteKind::LambdaComposition => "Replace redundant closure with composition",
         RewriteKind::BooleanComparison => "Simplify Boolean comparison",
         RewriteKind::DecidedOperand => "Remove decided operand",
         RewriteKind::PartialApplicationLambda => "Replace lambda with partial application",
         RewriteKind::SelfInitializingConstructor => "Use self-initializing constructor call",
         RewriteKind::HeaderConstructor => "Use header constructor call",
         RewriteKind::WrapperConstructor => "Use wrapper constructor call",
-        RewriteKind::NullReturnGuard => "Simplify null-return guard",
+        RewriteKind::NullReturnGuard => "Remove redundant `null` from return statement",
         RewriteKind::NullBranch => "Simplify unnecessary null branch",
-        RewriteKind::TrySimplification => "Simplify try",
-        RewriteKind::CoalescedTry => "Remove `try` redundant under `??`",
+        RewriteKind::TrySimplification => "Simplify redundant branches in `try` expression",
+        RewriteKind::CoalescedTry => "Remove duplicated `try` clause applied by `??` operator",
         RewriteKind::AugmentedAssignment => "Use augmented assignment",
-        RewriteKind::IfCondition => "Simplify if condition",
+        RewriteKind::IfCondition => "Simplify condition",
         RewriteKind::ElseIfChain => "Flatten nested if into else-if chain",
     }
 }
@@ -687,7 +688,8 @@ fn raw_string_edit(document: &DocumentSnapshot, uri: &Url, literal: &Expr) -> Op
 /// The code actions offered at `position`: the quick fixes the findings
 /// there record, the rewrites and inlines around the cursor, then the
 /// directives and the file-wide fix. An inlined load keeps the file's text
-/// as written, unformatted.
+/// as written, unformatted. A file with no code yet is offered the paste
+/// commands.
 pub fn available_code_actions(
     document: &DocumentSnapshot,
     uri: &Url,
@@ -718,6 +720,7 @@ pub fn available_code_actions(
             action
         })
         .chain(inlining.load_action(files))
+        .chain(PasteCommand::code_actions(document, uri, position))
         .map(CodeActionOrCommand::CodeAction)
         .collect();
     if let Some(action) = fix_all_action(document, uri, diagnostics, formatting) {
@@ -1249,7 +1252,7 @@ mod tests {
         let cases = [
             (
                 "if not (left == right) then error(\"unknown LinkStyle\", toString style)",
-                "Simplify if condition",
+                "Simplify condition",
             ),
             (
                 "if ready then value else null",
@@ -1267,8 +1270,14 @@ mod tests {
                 "if first then one else (if second then two else three)",
                 "Flatten nested if into else-if chain",
             ),
-            ("try value then value", "Simplify try"),
-            ("try value then result else null", "Simplify try"),
+            (
+                "try value then value",
+                "Simplify redundant branches in `try` expression",
+            ),
+            (
+                "try value then result else null",
+                "Simplify redundant branches in `try` expression",
+            ),
             ("if (condition) then value", "Remove redundant parentheses"),
             (
                 "if candidate =!= null then candidate else fallback",

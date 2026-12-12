@@ -135,9 +135,11 @@ Workspace folders and file watching
 `workspace/executeCommand`
 : Exposes `m2-ls.executeFile`, `m2-ls.executeCell`, and `m2-ls.runTests` for
   [explicit M2 execution](beyond/runtime-commands.md), plus
-  `m2-ls.printHierarchies` for [object inspection](navigating/object-hierarchies.md).
-  The inspection command needs no arguments; runtime commands require the
-  argument object documented on their page.
+  `m2-ls.printHierarchies` for [object inspection](navigating/object-hierarchies.md),
+  and the five `m2-ls.paste…` commands inserting
+  [package skeletons](writing/code-actions.md#paste-commands) through
+  `workspace/applyEdit`. The inspection command needs no arguments; runtime
+  and paste commands require the argument documented on their page.
 
 `textDocument/codeLens`
 : Offers the runtime commands where they apply: **▶ Run file** on the first

@@ -8,7 +8,7 @@
 //! does not hold — rewrite sites and the targets of control transfers — are
 //! computed for the cell first and looked up by expression.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ptr;
 
 use m2_syn::nodes::{AssignOperator, Expr, ExprAssign, ExprBinary, ExprIf, Literal, Symbol};
@@ -16,13 +16,15 @@ use m2_syn::visit::{self, Visit};
 use m2_syn::{Delimiter, DelimiterValue, Span, Spanned, Token};
 
 mod constant_values;
+mod installation_domains;
 mod library_global_values;
 
-use super::DiagnosticSink;
+use super::{DiagnosticSink, LiveUpdate};
 use crate::analysis::{
     Analysis, BindingId, CallOptionIssue, CallableHeadKind, ControlTransferTarget, Dispatch,
     InferenceSession, InfixSyntax, MethodCodomainEdit, MethodConstructor, MethodDeclarationOption,
-    MethodHead, MethodOptionSlot, OptionDeclaration, RingVariableError, TypeChecker,
+    MethodHead, MethodOptionSlot, Operator, OperatorSyntax, OptionDeclaration, RingVariableError,
+    TypeChecker,
 };
 use crate::diagnostics::rewrites::{RewriteKind, RewriteSite, RewriteSites};
 use crate::diagnostics::{catalog, DiagnosticRule, Finding};
@@ -35,7 +37,7 @@ use crate::syntax::{
     AssignmentOperator, AssignmentParts, AssignmentSyntax, AssignmentTarget, AssignmentTraversal,
     ControlSyntax, Destructuring, ExpressionSyntax, PackedArguments,
 };
-use crate::typesystem::{SubtypeEvidence, TypeKnowledge, TypeRole};
+use crate::typesystem::{InferredType, SubtypeEvidence, TypeKnowledge, TypeRole};
 
 /// The callable whose argument `protect` makes immutable.
 const PROTECT: &str = "protect";
@@ -60,9 +62,20 @@ pub(super) struct ExpressionContext<'a> {
     pub source: &'a SyntaxNavigation<'a, DocumentSource>,
     /// Object and type facts, positioned at each expression.
     pub knowledge: &'a ObjectRegistry,
-    /// The first changed byte of a live update: expressions ending at or
-    /// before it keep their published findings and are not checked again.
-    pub first_change: Option<usize>,
+    /// The live update being checked, which decides the expressions whose
+    /// published findings are kept; `None` checks every expression.
+    pub update: Option<&'a LiveUpdate<'a>>,
+}
+
+impl ExpressionContext<'_> {
+    /// Whether the expression `syntax` is checked in this pass.
+    fn rechecks(&self, syntax: &(impl Spanned + ?Sized)) -> bool {
+        self.update.is_none_or(|update| {
+            self.source
+                .syntax_bytes(syntax)
+                .is_some_and(|bytes| update.rechecks(bytes))
+        })
+    }
 }
 
 /// Spawns every expression diagnostic of one retained cell.
@@ -100,15 +113,33 @@ pub(super) fn spawn<'a>(
     } else {
         HashMap::new()
     };
+    let checker = TypeChecker::new(context.analysis, context.knowledge);
+    let types = InferenceSession::new(&checker, context.source, context.source.syntax());
     ExpressionChecks {
         context,
         snapshot: context.source.syntax(),
+        types: &types,
         rewrites,
         transfers,
         parameter_instance_tests: HashMap::new(),
+        installation_targets: HashSet::new(),
+        operator_verdicts: Vec::new(),
         sink,
     }
     .visit_cell(syntax);
+}
+
+/// An operator met with the types of its operands, and whether in a function
+/// body, which sees the methods installed below it too: `1 + 2` at top level
+/// is `+` met with `(ZZ, ZZ)` outside a body.
+#[derive(Clone, PartialEq)]
+struct OperatorUse {
+    /// The operator applied, with its form.
+    operator: Operator,
+    /// The inferred type of each operand, in order.
+    operands: Vec<InferredType>,
+    /// Whether the application lies in a function body.
+    at_call_time: bool,
 }
 
 /// Visitor running the expression checks of one cell.
@@ -117,6 +148,13 @@ struct ExpressionChecks<'a, 'context> {
     context: &'context ExpressionContext<'a>,
     /// The syntax revision owning the visited cell.
     snapshot: &'a SyntaxSnapshot,
+    /// The types of the cell's expressions, inferred once each.
+    types: &'context InferenceSession<
+        'a,
+        'context,
+        SyntaxNavigation<'a, DocumentSource>,
+        ObjectRegistry,
+    >,
     /// Rewrite sites of the cell, by rewritten expression.
     rewrites: HashMap<*const Expr, Vec<RewriteSite<'a>>>,
     /// Control transfers of the cell, with the construct receiving each;
@@ -124,6 +162,15 @@ struct ExpressionChecks<'a, 'context> {
     transfers: HashMap<*const Expr, Option<ControlTransferTarget<'a>>>,
     /// Inheritance-test counts keyed by the resolved parameter binding.
     parameter_instance_tests: HashMap<BindingId, usize>,
+    /// The operator expressions installations write to, `X + Y` of `X + Y
+    /// := f`: they name methods rather than apply operators.
+    installation_targets: HashSet<*const Expr>,
+    /// Whether no method of each operator met so far accepts the operand
+    /// types it met them with, keyed also by whether it met them in a
+    /// function body. A cell's combinations recur, `ZZ + ZZ` in every loop,
+    /// and the methods visible stay the same within a cell, except that a
+    /// body sees those installed below it too.
+    operator_verdicts: Vec<(OperatorUse, bool)>,
     /// Findings spawned so far.
     sink: &'context mut DiagnosticSink,
 }
@@ -131,19 +178,18 @@ struct ExpressionChecks<'a, 'context> {
 impl<'a> Visit<'a> for ExpressionChecks<'a, '_> {
     fn visit_expr(&mut self, expression: &'a Expr) {
         self.instance_dispatch(expression);
-        if let Some(bytes) = self.context.source.syntax_bytes(expression) {
-            if self
-                .context
-                .first_change
-                .is_none_or(|start| start < bytes.end)
-            {
-                self.check(expression);
-            }
+        if self.context.source.syntax_bytes(expression).is_some()
+            && self.context.rechecks(expression)
+        {
+            self.check(expression);
         }
         visit::visit_expr(self, expression);
     }
 
     fn visit_expr_assign(&mut self, assignment: &'a ExprAssign) {
+        if let AssignmentTarget::Operator(operation) = assignment.parts().target {
+            self.installation_targets.insert(ptr::from_ref(operation));
+        }
         assignment.visit_installing(self);
     }
 }
@@ -207,6 +253,7 @@ impl<'a> ExpressionChecks<'a, '_> {
         if let Some((node, _)) = &assignment {
             self.install_codomain(node, &knowledge);
         }
+        self.operand_domain(expression, &knowledge);
         if let Some(call) = call {
             self.call_arity(call, &knowledge);
             self.call_domain(call, &knowledge);
@@ -217,13 +264,13 @@ impl<'a> ExpressionChecks<'a, '_> {
         }
     }
 
-    /// Requires names in value-only syntax slots to resolve in the declared
-    /// environment. Bare names in symbolic positions, including option keys,
-    /// enum-like values, and quoted symbols, remain legitimate symbols.
+    /// Requires names in slots where no value of a symbol is ever valid to
+    /// resolve in the declared environment. Elsewhere an unbound name is the
+    /// symbol it spells, which the type checks judge: `g 3` applies a symbol,
+    /// for which no method exists, and `if g then` tests one.
     fn required_values(&mut self, expression: &Expr, knowledge: &ObjectRegistryView<'_>) {
         match expression {
             Expr::Binary(call) if matches!(call.op, m2_syn::nodes::BinaryOperator::Space(_)) => {
-                self.required_value(&call.left, "callable", knowledge);
                 if call.left.symbol_name() == Some("method")
                     && self
                         .context
@@ -243,70 +290,65 @@ impl<'a> ExpressionChecks<'a, '_> {
                 }
             }
             Expr::New(node) => self.required_value(&node.class, "type", knowledge),
-            Expr::Assign(assignment) => {
-                for domain in assignment.parts().installation_domains() {
-                    self.required_value(domain, "installation domain", knowledge);
-                }
-            }
-            Expr::If(node) => self.required_value(&node.cond, "Boolean condition", knowledge),
-            Expr::While(node) => self.required_value(&node.cond, "Boolean condition", knowledge),
+            Expr::Assign(assignment) => self.installation_domains(assignment, knowledge),
             Expr::Binary(index) if index.op.spelling() == <Token![#]>::SPELLING => {
                 self.required_value(&index.left, "indexed value", knowledge)
             }
-            Expr::Prefix(prefix) if prefix.op.spelling() == <Token![not]>::SPELLING => {
-                self.required_value(&prefix.expr, "Boolean operand", knowledge)
-            }
             _ => {}
-        }
-        if let Some(operands) = expression.infix_operands() {
-            if matches!(
-                operands.operator,
-                <Token![and]>::SPELLING | <Token![or]>::SPELLING
-            ) {
-                self.required_value(operands.left, "Boolean operand", knowledge);
-                self.required_value(operands.right, "Boolean operand", knowledge);
-            }
         }
     }
 
-    /// Reports an unbound name only when its position requires a resolved
-    /// value, once even where several slots require it: the `T` of
+    /// Reports `expression`, the `role` of its slot, when it is an unbound
+    /// name, once even where several slots require it: the `T` of
     /// `new T from List := …` is both the class of `new` and a domain.
-    /// Forward global declarations and unknown-typed parameters are
-    /// declarations, so neither is confused with an ambient free symbol.
     fn required_value(
         &mut self,
         expression: &Expr,
         role: &str,
         knowledge: &ObjectRegistryView<'_>,
     ) {
+        let Some(symbol) = self.unbound_symbol(expression, knowledge) else {
+            return;
+        };
+        if self.reported_unresolved(symbol) {
+            return;
+        }
+        let name = symbol.text();
+        self.spawn(&catalog::UNRESOLVED_VALUE, symbol,
+            format!("Unresolved {role} `{name}`: no definition is available in this file's declared environment; declare or explicitly import it"));
+    }
+
+    /// Whether an `E22` already reports `syntax` as an unbound name.
+    fn reported_unresolved(&self, syntax: &(impl Spanned + ?Sized)) -> bool {
+        let range = self.context.source.range_for_syntax(syntax);
+        self.sink.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule.code == catalog::UNRESOLVED_VALUE.code
+                && Some(diagnostic.finding.range) == range
+        })
+    }
+
+    /// `expression` when it is a bare name nothing binds, so that its value
+    /// is the symbol it spells. Forward global declarations and unknown-typed
+    /// parameters are bindings, so neither counts as unbound.
+    fn unbound_symbol<'e>(
+        &self,
+        expression: &'e Expr,
+        knowledge: &ObjectRegistryView<'_>,
+    ) -> Option<&'e Symbol> {
         let Some(Expr::Symbol(symbol)) = expression.unparenthesized() else {
-            return;
+            return None;
         };
-        let Some(position) = self.context.source.position_for_syntax(symbol) else {
-            return;
-        };
+        let position = self.context.source.position_for_syntax(symbol)?;
         let name = symbol.text();
         let analysis = self.context.analysis;
-        if analysis
+        let bound = analysis
             .visible_source_binding_at(name, position, knowledge)
             .is_some()
             || knowledge.get_record(&ObjectName::new(name)).is_some()
             || analysis.bindings().any(|binding| {
                 binding.name.name() == name && binding.scope_idx == 0 && binding.potential_export
-            })
-        {
-            return;
-        }
-        let range = self.context.source.range_for_syntax(symbol);
-        if self.sink.diagnostics.iter().any(|diagnostic| {
-            diagnostic.rule.code == catalog::UNRESOLVED_VALUE.code
-                && Some(diagnostic.finding.range) == range
-        }) {
-            return;
-        }
-        self.spawn(&catalog::UNRESOLVED_VALUE, symbol,
-            format!("Unresolved {role} `{name}`: no definition is available in this file's declared environment; declare or explicitly import it"));
+            });
+        (!bound).then_some(symbol)
     }
 
     /// Rejects floating-point keys in pairs and indexed reads or writes.
@@ -376,12 +418,7 @@ impl<'a> ExpressionChecks<'a, '_> {
         if *count != INSTANCE_DISPATCH_THRESHOLD {
             return;
         }
-        if self.context.first_change.is_some_and(|start| {
-            self.context
-                .source
-                .syntax_bytes(expression)
-                .is_none_or(|bytes| bytes.end <= start)
-        }) {
+        if !self.context.rechecks(expression) {
             return;
         }
         self.spawn(
@@ -1274,11 +1311,8 @@ impl<'a> ExpressionChecks<'a, '_> {
         let Some(range) = self.context.source.range_for_syntax(condition) else {
             return;
         };
-        let analysis = self.context.analysis;
-        let checker = TypeChecker::new(analysis, knowledge);
-        let session = InferenceSession::new(&checker, self.context.source, self.snapshot);
-        let scope = analysis.find_scope_at(range.start).unwrap_or(0);
-        let actual = session.infer(condition, scope);
+        let checker = TypeChecker::new(self.context.analysis, knowledge);
+        let actual = self.types.infer(condition, self.types.scope_at(condition));
         if actual.possibility_by(&TypeRole::Boolean.object_name(), |candidate, bound| {
             checker.subtype_evidence(candidate, bound, range.start, knowledge)
         }) != SubtypeEvidence::Disproven
@@ -1442,6 +1476,98 @@ impl<'a> ExpressionChecks<'a, '_> {
                     .map(|argument| argument.label().unwrap_or_else(|| "unknown".into()))
                     .collect::<Vec<_>>()
                     .join(", ")
+            ),
+        );
+    }
+
+    /// An operator application no installed method accepts: `"text" + 1`,
+    /// or `g 3` applying the symbol of an unbound `g`, which names the
+    /// symbol's origin. `L.1`, applying `L` to the float `.1`, is left to
+    /// `X03`, which names the member access it was meant as.
+    fn operand_domain(&mut self, expression: &'a Expr, knowledge: &ObjectRegistryView<'_>) {
+        if self
+            .installation_targets
+            .contains(&ptr::from_ref(expression))
+            || self
+                .site(expression, |kind| {
+                    kind == RewriteKind::AmbiguousFloatMemberAccess
+                })
+                .is_some()
+        {
+            return;
+        }
+        let Some(application) = expression.operator_application() else {
+            return;
+        };
+        let Some(position) = self.context.source.position_for_syntax(expression) else {
+            return;
+        };
+        let types = application
+            .operands
+            .iter()
+            .map(|operand| self.types.infer(operand, self.types.scope_at(*operand)))
+            .collect::<Vec<_>>();
+        let met = OperatorUse {
+            operator: application.operator.clone(),
+            operands: types,
+            at_call_time: self.context.analysis.runs_at_call_time(position),
+        };
+        let known = self
+            .operator_verdicts
+            .iter()
+            .find(|(known, _)| *known == met)
+            .map(|(_, disjoint)| *disjoint);
+        let disjoint = known.unwrap_or_else(|| {
+            let disjoint = TypeChecker::new(self.context.analysis, knowledge)
+                .operator_domain_is_disjoint(&met.operator, &met.operands, position, knowledge);
+            self.operator_verdicts.push((met.clone(), disjoint));
+            disjoint
+        });
+        let types = &met.operands;
+        if !disjoint {
+            return;
+        }
+        let operands = application
+            .operands
+            .iter()
+            .zip(types)
+            .map(|(operand, class)| {
+                let class = class.label().unwrap_or_else(|| "unknown".into());
+                match operand.symbol_name() {
+                    Some(name) => format!("`{name}`: `{class}`"),
+                    None => format!("`{class}`"),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let unbound = application
+            .operands
+            .iter()
+            .filter_map(|operand| self.unbound_symbol(operand, knowledge))
+            .map(|symbol| format!("`{}`", symbol.text()))
+            .collect::<Vec<_>>();
+        let origin = match unbound.as_slice() {
+            [] => String::new(),
+            [name] => format!("; {name} has no binding, so it is a symbol: define or import it"),
+            names => format!(
+                "; {} have no binding, so they are symbols: define or import them",
+                names.join(", ")
+            ),
+        };
+        let source = self.context.source;
+        let (first, last) = application.extent;
+        let (Some(first), Some(last)) = (source.syntax_bytes(first), source.syntax_bytes(last))
+        else {
+            return;
+        };
+        self.sink.spawn(
+            &catalog::CALL_DOMAIN_MISMATCH,
+            Finding::new(
+                source.range_for_bytes(first.start..last.end),
+                format!(
+                    "No method of `{}` accepts operands of types ({operands}){origin}",
+                    application.operator.token.name()
+                ),
             ),
         );
     }

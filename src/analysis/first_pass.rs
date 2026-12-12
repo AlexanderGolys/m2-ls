@@ -41,9 +41,15 @@
 //! it actually updates. Loop clauses keep assignments in the enclosing scope,
 //! since the loop as a whole either runs them or not.
 //!
+//! The root scope is of kind `File`. Only a `Function` defers code: its body
+//! runs when called, after any later line of the file, while the code of
+//! every other scope runs where it is written.
+//!
 //! Scopes are pushed in pre-order, so a scope's index is always greater than
 //! its parent's, and the innermost scope containing a position is the last one
 //! that contains it.
+
+use std::iter;
 
 use m2_syn::nodes::{
     BinaryOperator, Cell, Expr, ExprAssign as Assignment, ExprBinary as AdjacentExpr,
@@ -210,6 +216,8 @@ struct Scope {
     parent: Option<ScopeId>,
     /// Scope owning the runtime lexical dictionary; branches share their enclosing one.
     dictionary: ScopeId,
+    /// The construct that opened the scope.
+    kind: ScopeKind,
 }
 
 /// Every scope of a file, indexed by [`ScopeId`] in pre-order.
@@ -227,6 +235,7 @@ impl Default for ScopeTree {
                 range: TextRange::new(pos!(), pos_max!()),
                 parent: None,
                 dictionary: ROOT_SCOPE,
+                kind: ScopeKind::File,
             }],
         }
     }
@@ -234,8 +243,8 @@ impl Default for ScopeTree {
 
 impl ScopeTree {
     /// Appends a lexical scope and returns its index in traversal order.
-    fn push(&mut self, range: TextRange, parent: ScopeId, owns_dictionary: bool) -> ScopeId {
-        let dictionary = if owns_dictionary {
+    fn push(&mut self, range: TextRange, parent: ScopeId, kind: ScopeKind) -> ScopeId {
+        let dictionary = if kind.owns_dictionary() {
             self.scopes.len()
         } else {
             self.scopes[parent].dictionary
@@ -244,6 +253,7 @@ impl ScopeTree {
             range,
             parent: Some(parent),
             dictionary,
+            kind,
         });
         self.scopes.len() - 1
     }
@@ -288,6 +298,33 @@ impl ScopeTree {
         Some(self.scopes.get(scope)?.dictionary)
     }
 
+    /// Whether code in `inner` runs at call time of a function nested in
+    /// `outer`, so after any of `outer`'s later lines may have run. Top-level
+    /// `if` and loop clauses run where they are written, so in
+    /// `x = 1; if c then x + 1; x = ""` the branch adds to `1`, while in
+    /// `x = 1; g = () -> x + 1; x = ""` a call of `g` adds to `""`.
+    pub(super) fn defers(&self, inner: ScopeId, outer: ScopeId) -> bool {
+        iter::successors(Some(inner), |scope| self.parent(*scope))
+            .take_while(|scope| *scope != outer)
+            .any(|scope| self.scopes[scope].kind == ScopeKind::Function)
+    }
+
+    /// Whether code in `scope` runs at call time of some function, so after
+    /// any line of the file may have run.
+    pub(super) fn runs_at_call_time(&self, scope: ScopeId) -> bool {
+        self.defers(scope, ROOT_SCOPE)
+    }
+
+    /// Whether a function body lies within `range`, so that some code there
+    /// runs at call time.
+    pub(super) fn has_function_within(&self, range: TextRange) -> bool {
+        self.scopes.iter().any(|scope| {
+            scope.kind == ScopeKind::Function
+                && range.contains_position(scope.range.start)
+                && range.contains_position(scope.range.end)
+        })
+    }
+
     /// The enclosing scope; `None` for the root and for unknown ids.
     pub(super) fn parent(&self, scope: ScopeId) -> Option<ScopeId> {
         self.scopes.get(scope)?.parent
@@ -295,7 +332,10 @@ impl ScopeTree {
 }
 
 /// What a construct does to name binding; see the table in the module docs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScopeKind {
+    /// The file-wide root scope, holding the globals.
+    File,
     /// A lambda: owns a dictionary and collects the assignments in its body.
     Function,
     /// A whole `for` loop: owns the dictionary of its loop variable.
@@ -309,12 +349,12 @@ enum ScopeKind {
 impl ScopeKind {
     /// Whether `:=` inside this scope declares into it.
     fn owns_dictionary(&self) -> bool {
-        matches!(self, Self::Function | Self::ForLoop)
+        matches!(self, Self::File | Self::Function | Self::ForLoop)
     }
 
     /// Whether `=` inside this scope is recorded against it.
     fn owns_assignments(&self) -> bool {
-        matches!(self, Self::Function | Self::Branch)
+        matches!(self, Self::File | Self::Function | Self::Branch)
     }
 }
 
@@ -407,9 +447,7 @@ impl<'source, Source: SourceNavigation + ?Sized> TypedWalker<'source, Source> {
             return visit(self);
         };
         let inherited = self.context;
-        let scope = self
-            .scopes
-            .push(range, inherited.scope, kind.owns_dictionary());
+        let scope = self.scopes.push(range, inherited.scope, kind);
         self.context = inherited.enter(scope, &kind);
         visit(self);
         self.context = inherited;

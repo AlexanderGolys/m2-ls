@@ -12,6 +12,7 @@ pub mod inlay_hints;
 pub mod inline_values;
 pub mod inlining;
 pub mod navigation;
+pub mod paste_commands;
 pub mod runtime_commands;
 pub mod semantic_tokens;
 pub mod signature_help;

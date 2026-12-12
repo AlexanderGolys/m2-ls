@@ -39,8 +39,9 @@ bindings use `=`. Exported names remain the public interface outside the package
 
 Discovery alone does not make a name visible. A standalone file must declare its
 values or import its dependencies explicitly. A non-package caller cannot supply
-an implicit environment merely by loading a fragment. Unresolved callable, type,
-Boolean, and indexed receiver names produce [`E22`](../writing/diagnostics.md).
+an implicit environment merely by loading a fragment. Unresolved type, domain,
+and indexed receiver names produce [`E22`](../writing/diagnostics.md); a called
+or tested one is a symbol, reported by `T05` and `T02`.
 Names used as symbols, such as option keys and quoted names, remain valid.
 
 If several packages include the same fragment, their contexts remain separate.

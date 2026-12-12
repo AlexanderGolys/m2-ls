@@ -23,6 +23,9 @@ pub(crate) struct LspProcess {
     next_id: u64,
     pending: VecDeque<Value>,
     pub(crate) server_requests: Vec<String>,
+    /// The edits the server asked to apply through `workspace/applyEdit`,
+    /// each acknowledged as applied.
+    pub(crate) applied_edits: Vec<Value>,
 }
 
 impl LspProcess {
@@ -66,6 +69,7 @@ impl LspProcess {
             next_id: 1,
             pending: VecDeque::new(),
             server_requests: Vec::new(),
+            applied_edits: Vec::new(),
         }
     }
 
@@ -272,10 +276,16 @@ impl LspProcess {
             return;
         };
         self.server_requests.push(method.to_string());
+        let result = if method == "workspace/applyEdit" {
+            self.applied_edits.push(message["params"]["edit"].clone());
+            json!({"applied": true})
+        } else {
+            Value::Null
+        };
         self.send(json!({
             "jsonrpc": "2.0",
             "id": id,
-            "result": null
+            "result": result
         }))
         .await;
     }
@@ -502,6 +512,15 @@ pub(crate) fn response_array(result: &Value) -> &[Value] {
         .unwrap_or_else(|| panic!("expected an array response, got {result}"))
 }
 
+/// Start lines of the diagnostics carrying `code`, in published order.
+pub(crate) fn diagnostic_lines(diagnostics: &[Value], code: &str) -> Vec<u64> {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic["code"] == code)
+        .filter_map(|diagnostic| diagnostic["range"]["start"]["line"].as_u64())
+        .collect()
+}
+
 /// One open document backed by a real stdio language-server process.
 pub(crate) struct DocumentSession {
     server: LspProcess,
@@ -601,8 +620,16 @@ impl DocumentSession {
         response_array(&self.diagnostics["params"]["diagnostics"])
     }
 
+    pub(crate) fn diagnostic_lines(&self, code: &str) -> Vec<u64> {
+        diagnostic_lines(self.diagnostics(), code)
+    }
+
     pub(crate) async fn request(&mut self, method: &str, params: Value) -> Value {
         self.server.request(method, params).await
+    }
+
+    pub(crate) fn applied_edits(&self) -> &[Value] {
+        &self.server.applied_edits
     }
 
     /// Apply `changes` to the `inlayHints` settings the session starts with,

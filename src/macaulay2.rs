@@ -56,6 +56,12 @@ impl Macaulay2Conventions {
     /// Runtime operator name used to dispatch application by juxtaposition.
     pub const APPLICATION_OPERATOR: &str = "SPACE";
 
+    /// The Core file installing, for every form of a flexible operator, the
+    /// `Thing` methods that only raise "no method for binary operator +
+    /// applied to objects": `Thing + Thing`, `- Thing`, `Thing SPACE Thing`.
+    /// They are no methods but the error of their absence.
+    pub const NO_METHOD_FALLBACK_SOURCE: &str = "Core/robust.m2";
+
     /// Quiet startup skips user initialization and prints the installation prefix.
     pub const INSTALLATION_QUERY_ARGUMENTS: [&str; 7] = [
         "-q",

@@ -44,19 +44,18 @@ Settings are merged in this order, with later values taking precedence:
 
 1. The [default configuration](#defaults), compiled into the server, so it
    works with no configuration file at all.
-2. Global `~/.m2-ls/M2LS.toml`.
-3. `M2LS.toml` in the editor's workspace root.
-4. Explicit settings sent by the editor.
+2. `M2LS.toml` in the editor's workspace root.
+3. Explicit settings sent by the editor.
 
 Tables merge recursively; arrays and individual values replace earlier values.
 Omitted fields use the previous layer, then the built-in defaults. Each editor
 configuration message replaces the editor layer. Project file changes reload
 settings and refresh affected diagnostics, hints, and highlighting.
 
-On macOS and Linux, the global directory is `.m2-ls` under your home directory.
-On Windows, it is `%USERPROFILE%\.m2-ls`; no `HOME` environment variable is
-required. If the operating system cannot supply a home directory, global settings
-are skipped. Local and editor settings still work.
+There is no global configuration file: settings meant for every project
+belong in the editor's configuration of the server, which takes precedence
+over each project's `M2LS.toml`. A project file holds what the repository
+itself decides, such as its formatting `profile`.
 
 The editor chooses the workspace root. Configure `M2LS.toml` and `.git` as root
 markers; an empty `M2LS.toml` is enough to mark a project. The server uses the
@@ -66,7 +65,7 @@ lexically first root supplies the shared project configuration; use separate
 server instances when projects need different settings.
 
 The standalone [`m2-fmt` and `m2-lint`](../beyond/command-line.md#settings)
-read the global file and the nearest ancestor `M2LS.toml` of the input file
+read the nearest ancestor `M2LS.toml` of the input file
 (or the current directory for stdin). `--config settings.toml` or
 `--config settings.json` adds the highest precedence layer. TOML uses the same
 groups as editor settings, without requiring an outer `m2-ls` table.

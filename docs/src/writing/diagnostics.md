@@ -66,7 +66,7 @@ next.
 | `X04` | `multiple-assignment-targets` | error | a parallel-assignment target that cannot be assigned: `(a, 1) = (2, 3)` |
 | `X05` | `colon-equal-part-assignment` | error | `L#0 := 5`; parts are assigned with `=` |
 | `X06` | `parallel-assignment-arity` | error | `(a, b) = (1, 2, 3)` |
-| `E01` | `install-no-effect` | warning | an installation nothing dispatches to: on a plain function, the binary `??`, a `<-` method on anything but one non-symbol type, or an operator the interpreter [evaluates itself](#native-operands) for those operands: `ZZ + QQ := …` |
+| `E01` | `install-no-effect` | warning | an installation nothing dispatches to: on a plain function, on a mutable hash table that is no type, the binary `??`, a `<-` method on anything but one non-symbol type, or an operator the interpreter [evaluates itself](#native-operands) for those operands: `ZZ + QQ := …` |
 | `E02` | `operator-not-flexible` | error | an installation on an operator users cannot extend: `ZZ === ZZ := …` |
 | `E03` | `install-arity` | error | `g(ZZ, ZZ) := (a, b, c) -> a` |
 | `E04` | `install-needs-colon-equals` | error | `g ZZ = n -> n`; installations use `:=` |
@@ -84,17 +84,18 @@ next.
 | `E19` | `manual-type-dispatch` | warning | three or more `instance` tests of the same function parameter anywhere in its body; consider method specializations |
 | `E20` | `list-record-shape` | warning | a list-family `instance` check combined with a fixed length above one; consider a hash-table-based record type |
 | `E21` | `float-key` | error | a floating-point key or index, including a key inferred to have floating-point type; approximate equality makes lookup unreliable |
-| `E22` | `unresolved-value` | error | an unbound callable, constructor type, installation domain, Boolean operand or condition, or indexed receiver; declare or explicitly import the value |
+| `E22` | `unresolved-value` | error | an unbound constructor type, installation domain, or indexed receiver, slots where a symbol is never a value; declare or explicitly import the value |
 | `E23` | `matrix-shape-mismatch` | error | a sum, difference or product of matrices written out whose dimensions cannot combine: `A * A` for a 2×3 `A` |
 | `E24` | `division-by-zero` | error | a number divided by an exact zero written out: `1/0`, `1.5/0`; `1/0.` is valid and gives infinity |
 | `E25` | `package-rebinding` | error | assigning to a package's name, such as `Core = 3`: Macaulay2 accepts it, after which `package` returns `null` for everything the package defines |
 | `E26` | `library-global-value` | error | giving a library setting Macaulay2 lets you rebind a value it cannot hold: another class than it holds, `allowableThreads = matrix {{1}}`, or an integer outside its accepted range, `allowableThreads = 0` |
 | `E27` | `single-type-dispatch` | warning | `method(Dispatch => Type)`: the whole argument is looked up as a type, so every call passing other than one type finds no method; fix: `Dispatch => {Type}`, which dispatches one type the same way |
+| `E28` | `install-domain-refused` | error | an installation domain that is no mutable hash table, such as a number, a string or a module; install it for a type |
 | `T01` | `parallel-assignment-type` | error | `(a, b) = 5` |
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |
 | `T04` | `install-codomain-mismatch` | warning | a declared codomain contradicting the inferred result: `g ZZ := String => n -> n + 1` |
-| `T05` | `call-domain-mismatch` | warning | no known method domain can accept the inferred argument types; uncertain matches remain valid |
+| `T05` | `call-domain-mismatch` | warning | no known method domain can accept the inferred argument types, or no method of an operator its operand types: `"(" \| dir` with an unbound `dir`, a `Symbol`. It marks the operator with the values beside it and names the operands that are names; uncertain matches remain valid. A call in a function body runs when the function is called, so it may reach methods installed below it |
 | `T07` | `call-arity-mismatch` | warning | a fixed-parameter source lambda called with the wrong argument count; computed sequences of unknown length remain unchecked |
 | `T06` | `option-value-mismatch` | warning | an option value of none of the documented types, or a symbol outside the values the option accepts |
 | `S31` | `unintroduced-symbol` | warning | the first use of an unbound bare symbol in a scope, before assignment or protection; quoted symbols and member keys are excluded |
@@ -419,14 +420,32 @@ counts only its effective installation. A declaration already specifying a
 
 ## Resolved values and symbolic names
 
-`E22` requires a definition where syntax needs a value: the function in a call,
-the class after `new`, a bare `if`/`while` condition, a Boolean operand, the
-receiver of indexed access, or a domain an installation dispatches on. A
+`E22` requires a definition where no symbol can stand: the class after `new`,
+the receiver of indexed access, or a domain an installation dispatches on.
+Elsewhere an unbound name is the symbol it spells, which the type checks judge:
+`g 3` applies a symbol, for which `T05` finds no method, and `if done then`
+tests one, which `T02` reports as no `Boolean`. A
 misspelled domain, as in `net Mistyped := x -> x` or `Mistyped + ZZ := …`,
 evaluates to the symbol it spells, on which Macaulay2 refuses to install
-anything. Parameters and declared values remain valid even
-when their types are unknown. Option keys, enum-like symbols, and quoted symbols
-do not become missing-value errors.
+anything. Parameters and declared values remain valid even when their types are
+unknown. Option keys, enum-like symbols, and quoted symbols do not become
+missing-value errors.
+
+A bound domain must be a type. Macaulay2 records the method in each domain, so
+it refuses with `E28` anything but a mutable hash table: a number, a string, or
+an immutable table such as a module, which is an instance of `ImmutableType`.
+A mutable table that is no type takes the method, but `E01` warns that no call
+ever reaches it: a call looks in the class of each argument, and `new` makes
+instances of types only.
+
+```m2
+f = method()
+M = ZZ^2
+f M := v -> v                 -- E28: a Module is an immutable table
+f Module := v -> v            -- the type Module takes it
+m = new MutableHashTable
+f m := v -> v                 -- E01: no value has m as its class
+```
 
 Package fragments use their declared package's include order, rather than an
 arbitrary caller's globals. See [package context](../navigating/workspace-files.md#package-context).

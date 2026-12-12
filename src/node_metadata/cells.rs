@@ -269,6 +269,14 @@ impl SyntaxSnapshot {
         &self.changed
     }
 
+    /// Whether the source holds anything besides whitespace and comments,
+    /// code that fails to parse included.
+    pub fn has_code(&self) -> bool {
+        self.cells()
+            .iter()
+            .any(|cell| cell.syntax().is_some() || cell.parse_error().is_some())
+    }
+
     /// Whether any cell has lexical or grammatical diagnostics.
     pub fn has_error(&self) -> bool {
         self.cells()

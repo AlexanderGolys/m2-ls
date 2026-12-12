@@ -152,6 +152,20 @@ async fn declarations_and_fixed_calls_report_their_contracts() {
             true,
         ),
         ("x = new MutableHashTable\nx_1 = 2\n", "E22", false),
+        // Macaulay2 installs only into mutable hash tables, and reaches only types.
+        ("f = method()\nM = ZZ^2\nf M := v -> v\n", "E28", true),
+        ("f = method()\nf \"s\" := v -> v\n", "E28", true),
+        ("f = method()\nf Module := v -> v\n", "E28", false),
+        (
+            "f = method()\nm = new MutableHashTable\nf m := v -> v\n",
+            "E01",
+            true,
+        ),
+        (
+            "f = method()\nW = new Type of HashTable\nf W := v -> v\n",
+            "E01",
+            false,
+        ),
         ("x = Unintroduced\n", "S31", true),
         ("protect Introduced\nx = Introduced\n", "S31", false),
         ("x = symbol Explicit\n", "S31", false),

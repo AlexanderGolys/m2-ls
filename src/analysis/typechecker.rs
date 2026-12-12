@@ -182,6 +182,29 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         Some(products)
     }
 
+    /// Whether some signature accepts some argument tuple of the inferred
+    /// types: whether [`Self::dispatch_candidate_indices`] is non-empty,
+    /// decided at the first witness instead of ranking every candidate.
+    fn dispatch_reaches_signature(
+        &self,
+        signatures: &[ResolvedDispatchDomain],
+        arguments: &[InferredType],
+        position: Position,
+        knowledge: &(impl TypeKnowledge + ?Sized),
+    ) -> bool {
+        let Some(products) = self.inferred_dispatch_products(arguments, position, knowledge) else {
+            return signatures
+                .iter()
+                .any(|signature| signature.slots.len() == arguments.len());
+        };
+        let order = self.object_relations(knowledge);
+        products.iter().any(|product| {
+            signatures.iter().any(|signature| {
+                dispatch_domain_witness(&signature.slots, product, &order).is_some()
+            })
+        })
+    }
+
     /// Signature indices compatible with the known argument identities and domains.
     fn dispatch_candidate_indices(
         &self,
@@ -202,18 +225,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
 
         for product in products {
             for signature in signatures {
-                if signature.slots.len() != product.len() {
-                    continue;
-                }
-                let witness = signature
-                    .slots
-                    .iter()
-                    .zip(&product)
-                    .map(|(expected, actual)| {
-                        dispatch_intersection_witness(actual, expected, &order)
-                    })
-                    .collect::<Option<Vec<_>>>();
-                if let Some(witness) = witness {
+                if let Some(witness) = dispatch_domain_witness(&signature.slots, &product, &order) {
                     if !witnesses.contains(&witness) {
                         witnesses.push(witness);
                     }
@@ -613,6 +625,30 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
             .then_some(facts.argument_types)
     }
 
+    /// Whether no method of `operator` accepts `operands` although its form
+    /// is flexible: Core's only method left for such operands raises "no
+    /// method for …", which the index keeps as that absence, so the operation
+    /// always fails. `"text" + 1` and `g 3` with `g` unbound, the symbol `g`,
+    /// fail so. Unknown operand types and dispatch by value decide nothing.
+    pub fn operator_domain_is_disjoint(
+        &self,
+        operator: &Operator,
+        operands: &[InferredType],
+        position: Position,
+        knowledge: &(impl TypeKnowledge + ?Sized),
+    ) -> bool {
+        let Some(record) = knowledge.get_record(&operator.token) else {
+            return false;
+        };
+        let flexible = record
+            .callable()
+            .and_then(CallableInfo::operator_info)
+            .is_some_and(|info| info.is_flexible(operator.form));
+        let local = self.registry.operator_functions.get(operator);
+        flexible
+            && self.method_domain_is_disjoint(local, Some(record), operands, position, knowledge)
+    }
+
     /// The options `node`, a call `f args`, passes that `f` does not accept
     /// as given. Only calls of a function whose complete option list is known
     /// are checked: one declaring a literal option list in source, or a
@@ -854,9 +890,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
                         .slots
                         .iter()
                         .any(|slot| matches!(slot, DispatchIdentity::Object(_)))
-            }) || !self
-                .dispatch_candidate_indices(&signatures, arguments, position, knowledge)
-                .is_empty()
+            }) || self.dispatch_reaches_signature(&signatures, arguments, position, knowledge)
             {
                 return false;
             }
@@ -1148,6 +1182,23 @@ fn dispatch_identity_matches(
         || matches!((actual, expected),
             (DispatchIdentity::Type(actual), DispatchIdentity::Type(expected))
                 if order.is_subtype_id(actual, expected))
+}
+
+/// An argument tuple both the domain `slots` and the argument ranges
+/// `product` accept, slot by slot; `None` when they share none.
+fn dispatch_domain_witness(
+    slots: &[DispatchIdentity],
+    product: &[DispatchRange],
+    order: &(impl TypeStore + ?Sized),
+) -> Option<Vec<DispatchIdentity>> {
+    if slots.len() != product.len() {
+        return None;
+    }
+    slots
+        .iter()
+        .zip(product)
+        .map(|(expected, actual)| dispatch_intersection_witness(actual, expected, order))
+        .collect()
 }
 
 /// Finds evidence that two dispatch domains can accept a common argument tuple.

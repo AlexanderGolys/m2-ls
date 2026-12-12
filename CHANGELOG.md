@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `~/.m2-ls/M2LS.toml` is no longer read: settings for every project come
+  from the editor, and `M2LS.toml` is a project's own file only. Move any
+  global settings into the editor's configuration of the server.
 - Compile-time evaluation is a module of its own: each operation it computes
   is a rule registered with the closure computing it from what is known of
   its arguments, their types and their values. A name keeps the value its
@@ -19,6 +22,34 @@
   of the file's own installations on it declares, as
   `expression Foo := ZZ => x -> 3` does.
 - `numgens(QQ[x, y])` and `dim(QQ[a, b, c])` written out in place evaluate.
+- A function body runs when it is called, so its calls and operators reach
+  the methods installed below it: `h = () -> f 3` before `f ZZ := …` is no
+  longer a T05. Top-level `if` and loop clauses, which run where they are
+  written, see a name as assigned so far rather than its last assignment.
+  Editing a line checks the function bodies above it again.
+- T05 `call-domain-mismatch` covers operators as well: `"(" | dir`, with
+  `dir` unbound and so a `Symbol`, is reported as no method of `|`
+  accepting (`String`, `dir`: `Symbol`). The message names the operands
+  that are names, and the warning marks only the operator with the values
+  beside it, `"(" | dir` in a long `|` chain. Operand types the interpreter
+  evaluates itself without any method, as the numbers of `2 ^ 3`, are known.
+- E22 `unresolved-value` keeps to the slots where a symbol is never a
+  value: the class after `new`, an installation domain and an indexed
+  receiver. An unbound name called or tested is the symbol it spells, which
+  T05 (`g 3`: no method applies a `Symbol`) and T02 (`if done then`) judge.
+  `L.1` is reported by X03 alone.
+- New error E28 `install-domain-refused`: an installation dispatching on a
+  value Macaulay2 cannot record a method in, such as a number, a string or
+  a module. E01 also warns on a mutable hash table that is no type, which
+  takes the method but no call reaches.
+- Quick-fix titles say what they remove: "Simplify condition", "Simplify
+  redundant branches in `try` expression", "Remove duplicated `try` clause
+  applied by `??` operator", "Remove redundant `null` from return
+  statement", "Replace redundant closure with composition".
+- New commands pasting a skeleton at the cursor: `m2-ls.pastePackageTemplate`,
+  `m2-ls.pasteExamplePackage`, `m2-ls.pasteDocExample`,
+  `m2-ls.pasteDocTemplate` and `m2-ls.pasteTestExample`, the first named
+  after the file. A file with no code yet offers them as code actions.
 
 ## 2.11.0 - 2026-11-22
 

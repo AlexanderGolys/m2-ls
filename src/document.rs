@@ -4,7 +4,7 @@
 use crate::analysis::{Analysis, BindingView, FunctionInfo, MethodInstallation};
 use crate::builtin_index::{ObjectData, Record};
 use crate::diagnostics::suppression::{DiagnosticSuppressions, DIRECTIVE_MARKER, LINE_COMMENT};
-use crate::diagnostics::{self, M2Diagnostic};
+use crate::diagnostics::{self, LiveUpdate, M2Diagnostic};
 use crate::documentation::{
     collect_documentation, DocumentationBlock, DocumentationIndex, DocumentationSnippet,
 };
@@ -29,6 +29,7 @@ use m2_syn::nodes::{Expr, ExprAssign, Symbol};
 use m2_syn::visit::{self, Visit};
 use std::collections::HashMap;
 use std::iter;
+use std::mem;
 use std::ops::BitOr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -541,7 +542,7 @@ impl DocumentSnapshot {
     }
 
     /// Apply the client's `changes` in order and analyze the result, reparsing
-    /// incrementally and re-checking only from the first changed cell on,
+    /// incrementally and re-checking only what [`LiveUpdate`] selects,
     /// unless the file properties changed. `None` when a change range lies
     /// outside the text or parsing fails.
     pub fn apply_changes(
@@ -583,30 +584,7 @@ impl DocumentSnapshot {
             );
             return Some(());
         }
-        let unchanged_prefix = source
-            .text()
-            .bytes()
-            .zip(self.text().bytes())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let cutoff = tree
-            .changed_ranges()
-            .first()
-            .map_or(unchanged_prefix, |range| range.start);
-        let retained = self
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| {
-                diagnostic.rule.code != diagnostics::catalog::UNUSED_BINDING.code
-                    && std::iter::once(diagnostic.finding.range)
-                        .chain(diagnostic.finding.notes.iter().map(|note| note.range))
-                        .all(|range| {
-                            self.bytes_for_range(range)
-                                .is_some_and(|bytes| bytes.end <= cutoff)
-                        })
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+        let previous_diagnostics = mem::take(&mut self.diagnostics);
         let previous_sessions = self.take_sessions();
         *self = Self::analyze(
             source,
@@ -617,7 +595,15 @@ impl DocumentSnapshot {
             implied_properties,
             None,
         );
-        self.diagnostics.extend(retained);
+        // The previous findings the update did not check again still hold;
+        // positions before the first change are the same in both revisions.
+        if let Some(update) = LiveUpdate::of(&self.analysis, &self.tree, &self.source) {
+            self.diagnostics
+                .extend(previous_diagnostics.into_iter().filter(|diagnostic| {
+                    diagnostic.rule.code != diagnostics::catalog::UNUSED_BINDING.code
+                        && !update.rechecks_finding(&diagnostic.finding)
+                }));
+        }
         Some(())
     }
 

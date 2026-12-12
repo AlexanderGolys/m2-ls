@@ -382,38 +382,33 @@ fn grouped_toml_configuration_controls_formatting_and_diagnostic_emission() {
     );
 }
 
-/// Global defaults, nearest project settings, and explicit options form overlays.
+/// The nearest project settings and explicit options form overlays; a file
+/// under the home directory is not configuration.
 #[test]
 fn automatic_configuration_respects_overlay_precedence() {
     let workspace = Workspace::new();
+    let disabled = "[diagnostics]\nenabled = false\n";
+    let source = "x = new Missing\n";
+    let reports = |output: &Output| {
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("E22"),
+            "{output:?}"
+        );
+    };
     fs::create_dir(workspace.0.join(".m2-ls")).unwrap();
+    fs::write(workspace.0.join(".m2-ls/M2LS.toml"), disabled).unwrap();
+    reports(&workspace.run(LINT, &["-"], source));
+    fs::write(workspace.0.join("M2LS.toml"), disabled).unwrap();
+    let local = workspace.run(LINT, &["-"], source);
+    assert!(local.status.success(), "{local:?}");
+    assert!(local.stdout.is_empty());
     fs::write(
-        workspace.0.join(".m2-ls/M2LS.toml"),
-        "[diagnostics]\nenabled = false\n",
-    )
-    .unwrap();
-    let source = "missingFunction 1\n";
-    let global = workspace.run(LINT, &["-"], source);
-    assert!(global.status.success(), "{global:?}");
-    assert!(global.stdout.is_empty());
-    fs::write(
-        workspace.0.join("M2LS.toml"),
+        workspace.0.join("explicit.toml"),
         "[diagnostics]\nenabled = true\n",
     )
     .unwrap();
-    let local = workspace.run(LINT, &["-"], source);
-    assert_eq!(local.status.code(), Some(1), "{local:?}");
-    assert!(
-        String::from_utf8_lossy(&local.stdout).contains("E22"),
-        "{local:?}"
-    );
-    fs::write(
-        workspace.0.join("explicit.toml"),
-        "[diagnostics]\nenabled = false\n",
-    )
-    .unwrap();
-    let explicit = workspace.run(LINT, &["--config", "explicit.toml", "-"], source);
-    assert!(explicit.status.success(), "{explicit:?}");
+    reports(&workspace.run(LINT, &["--config", "explicit.toml", "-"], source));
     fs::write(workspace.0.join("M2LS.toml"), "not valid [toml").unwrap();
     let invalid = workspace.run(LINT, &["-"], source);
     assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");

@@ -19,6 +19,8 @@ mod parse;
 mod predicate_declaration;
 mod symbol_introduction;
 
+use std::iter;
+
 use tower_lsp::lsp_types::Url;
 
 use super::{DiagnosticRule, Finding, M2Diagnostic};
@@ -28,7 +30,7 @@ use crate::node_metadata::SyntaxSnapshot;
 use crate::object_registry::{ObjectRegistry, ObjectRegistryView};
 use crate::package_documentation::PackageDocumentation;
 use crate::package_index::SourceResolver;
-use crate::source::{DocumentSource, SourceNavigation, SyntaxNavigation};
+use crate::source::{ByteRange, DocumentSource, SourceNavigation, SyntaxNavigation};
 use crate::source_package::SourcePackages;
 
 /// What the installation occasion provides: the installation, the analysis
@@ -117,10 +119,95 @@ pub struct DiagnosticInputs<'a> {
     pub documentation: &'a PackageDocumentation,
 }
 
+/// The findings a live update checks again after an edit: every one from the
+/// first changed cell on, which may depend on the edit, and before it every
+/// one in a function body, which runs at call time and so may depend on any
+/// later line. The document keeps its previous findings everywhere else.
+/// Editing the last line of
+///
+/// ```m2
+/// h = () -> f 3
+/// x = f 3
+/// f ZZ := n -> n
+/// ```
+///
+/// checks `f 3` in `h` again and keeps the finding on `x = f 3`.
+pub struct LiveUpdate<'a> {
+    /// Semantic facts of the updated revision.
+    analysis: &'a Analysis,
+    /// Source coordinates of the updated revision.
+    source: &'a DocumentSource,
+    /// The first byte of the first changed cell.
+    first_change: usize,
+}
+
+impl<'a> LiveUpdate<'a> {
+    /// The update that produced `syntax` from its previous revision; `None`
+    /// when no cell changed, as after deleting whole cells, so that
+    /// everything is checked again.
+    pub fn of(
+        analysis: &'a Analysis,
+        syntax: &SyntaxSnapshot,
+        source: &'a DocumentSource,
+    ) -> Option<Self> {
+        let first_change = syntax.changed_ranges().first()?.start;
+        Some(Self {
+            analysis,
+            source,
+            first_change,
+        })
+    }
+
+    /// Whether the findings on the source `bytes` span are checked again.
+    pub fn rechecks(&self, bytes: ByteRange) -> bool {
+        self.first_change < bytes.end
+            || self
+                .analysis
+                .runs_at_call_time(self.source.position_for_byte(bytes.start))
+    }
+
+    /// Whether any range of `finding`, its notes included, is checked again.
+    pub fn rechecks_finding(&self, finding: &Finding) -> bool {
+        iter::once(finding.range)
+            .chain(finding.notes.iter().map(|note| note.range))
+            .any(|range| {
+                self.source
+                    .bytes_for_range(range)
+                    .is_none_or(|bytes| self.rechecks(bytes))
+            })
+    }
+
+    /// Whether some expression of the cell spanning `bytes` is checked again.
+    fn rechecks_cell(&self, bytes: ByteRange) -> bool {
+        self.analysis
+            .has_function_within(self.source.range_for_bytes(bytes.clone()))
+            || self.rechecks(bytes)
+    }
+}
+
 /// Every diagnostic spawned for one analyzed document: on each cell's
 /// expressions in source order, then on each method installation, then on the
-/// whole document, then on the package documentation it writes.
+/// whole document, then on the package documentation it writes. A `live`
+/// update spawns only what its [`LiveUpdate`] checks again.
 pub fn collect(inputs: DiagnosticInputs<'_>, live: bool) -> Vec<M2Diagnostic> {
+    let update = live
+        .then(|| LiveUpdate::of(inputs.analysis, inputs.syntax, inputs.source))
+        .flatten();
+    let mut diagnostics = spawn_all(inputs, live, update.as_ref());
+    if let Some(update) = &update {
+        diagnostics.retain(|diagnostic| update.rechecks_finding(&diagnostic.finding));
+    }
+    diagnostics
+}
+
+/// The diagnostics [`collect`] reports, from at least the cells and
+/// installations `update` checks again; the whole-document checks run only
+/// when not `live`.
+fn spawn_all(
+    inputs: DiagnosticInputs<'_>,
+    live: bool,
+    update: Option<&LiveUpdate<'_>>,
+) -> Vec<M2Diagnostic> {
     let DiagnosticInputs {
         primary_code,
         analysis,
@@ -130,22 +217,16 @@ pub fn collect(inputs: DiagnosticInputs<'_>, live: bool) -> Vec<M2Diagnostic> {
         packages,
         documentation,
     } = inputs;
-    // A live update re-checks everything from its first changed cell on:
-    // what follows an edit may depend on it, while the findings before it
-    // are kept by the document.
-    let first_change = syntax.changed_ranges().first().map(|cell| cell.start);
-    let selected =
-        |range: std::ops::Range<usize>| !live || first_change.is_none_or(|start| start < range.end);
     let mut sink = DiagnosticSink::default();
     let navigation = SyntaxNavigation::new(source, syntax);
     let context = expressions::ExpressionContext {
         analysis,
         source: &navigation,
         knowledge,
-        first_change: first_change.filter(|_| live),
+        update,
     };
     for cell in syntax.cells() {
-        if !selected(cell.document_range()) {
+        if update.is_some_and(|update| !update.rechecks_cell(cell.document_range())) {
             continue;
         }
         parse::spawn(cell, source, &mut sink);
@@ -157,10 +238,11 @@ pub fn collect(inputs: DiagnosticInputs<'_>, live: bool) -> Vec<M2Diagnostic> {
         return sink.diagnostics;
     }
     for installation in analysis.installations() {
-        if !source
-            .bytes_for_range(installation.span)
-            .is_some_and(selected)
-        {
+        if update.is_some_and(|update| {
+            source
+                .bytes_for_range(installation.span)
+                .is_none_or(|bytes| !update.rechecks(bytes))
+        }) {
             continue;
         }
         let knowledge = knowledge.at(installation.span.start);
@@ -178,16 +260,9 @@ pub fn collect(inputs: DiagnosticInputs<'_>, live: bool) -> Vec<M2Diagnostic> {
         knowledge,
         packages,
     };
-    let mut positioned = DiagnosticSink::default();
-    document::naming_conventions(&context, &mut positioned);
-    method_typical_value::MethodTypicalValue::spawn(&context, &mut positioned);
-    counted_loop::CountedLoops::spawn(&context, &mut positioned);
-    sink.diagnostics
-        .extend(positioned.diagnostics.into_iter().filter(|diagnostic| {
-            source
-                .bytes_for_range(diagnostic.finding.range)
-                .is_some_and(selected)
-        }));
+    document::naming_conventions(&context, &mut sink);
+    method_typical_value::MethodTypicalValue::spawn(&context, &mut sink);
+    counted_loop::CountedLoops::spawn(&context, &mut sink);
     if live {
         return sink.diagnostics;
     }

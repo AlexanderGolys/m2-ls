@@ -72,6 +72,9 @@ pub enum TypeRole {
     HeaderType,
     /// The runtime class of visible list-like values.
     VisibleList,
+    /// The runtime class of hash tables a program may change, the only
+    /// values Macaulay2 installs methods into.
+    MutableHashTable,
 }
 
 /// Evidence available for one nominal subtype question.
@@ -114,6 +117,7 @@ impl TypeRole {
             Self::SelfInitializingType => "SelfInitializingType",
             Self::WrapperType => "WrapperType",
             Self::HeaderType => "HeaderType",
+            Self::MutableHashTable => "MutableHashTable",
         })
     }
 }

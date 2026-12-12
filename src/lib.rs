@@ -51,6 +51,7 @@ mod document;
 mod documentation;
 mod file_load;
 mod init_file;
+mod interpreter_operators;
 mod library_constructors;
 mod library_globals;
 mod library_index;
@@ -94,10 +95,10 @@ use capabilities::inlining::LoadedFiles;
 use capabilities::navigation::{
     document_link_request, document_links_response, global_reference_ranges,
     goto_declaration_response, goto_definition_response, goto_implementation_response,
-    goto_type_definition_response, prepare_rename_range, reference_target,
-    references_response, rename_edits, resolve_document_link, workspace_symbols_response,
-    ReferenceTarget,
+    goto_type_definition_response, prepare_rename_range, reference_target, references_response,
+    rename_edits, resolve_document_link, workspace_symbols_response, ReferenceTarget,
 };
+use capabilities::paste_commands::PasteCommand;
 use capabilities::runtime_commands::RuntimeCommand;
 use capabilities::semantic_tokens::collect_semantic_tokens;
 use capabilities::signature_help::signature_help_response;
@@ -1273,6 +1274,26 @@ impl Backend {
             .or_else(|| self.environment.executable())
     }
 
+    /// Asks the client to insert the skeleton of `command` at the cursor its
+    /// argument names, answering with the client's `workspace/applyEdit`
+    /// response.
+    async fn execute_paste_command(
+        &self,
+        command: PasteCommand,
+        params: ExecuteCommandParams,
+    ) -> Result<serde_json::Value> {
+        let invalid = || {
+            tower_lsp::jsonrpc::Error::invalid_params(
+                "expected one argument: {textDocument: {uri}, position}",
+            )
+        };
+        let [argument] =
+            <[serde_json::Value; 1]>::try_from(params.arguments).map_err(|_| invalid())?;
+        let target = serde_json::from_value(argument).map_err(|_| invalid())?;
+        let response = self.client.apply_edit(command.edit(&target)).await?;
+        Ok(serde_json::json!(response))
+    }
+
     /// Runs an explicitly requested operation in a fresh M2 process.
     async fn execute_runtime_command(
         &self,
@@ -1414,6 +1435,7 @@ impl LanguageServer for Backend {
                 execute_command_provider: Some(ExecuteCommandOptions {
                     commands: std::iter::once(WorkspaceHierarchy::COMMAND)
                         .chain(RuntimeCommand::iter().map(RuntimeCommand::name))
+                        .chain(PasteCommand::iter().map(PasteCommand::name))
                         .map(String::from)
                         .collect(),
                     work_done_progress_options: WorkDoneProgressOptions::default(),
@@ -1508,20 +1530,10 @@ impl LanguageServer for Backend {
 
         // Watch the workspace for `.m2` changes made outside the editor so the
         // cross-file definition index stays fresh.
-        let mut watchers = vec![
+        let watchers = [
             serde_json::json!({"globPattern": "**/*.m2"}),
             serde_json::json!({"globPattern": format!("**/{}", ProjectConfiguration::FILE_NAME)}),
         ];
-        if let Some(global) = ProjectConfiguration::global_path() {
-            if let Some(directory) = global
-                .parent()
-                .and_then(|path| Url::from_directory_path(path).ok())
-            {
-                watchers.push(serde_json::json!({"globPattern": {
-                    "baseUri": directory, "pattern": ProjectConfiguration::FILE_NAME
-                }}));
-            }
-        }
         let _ = self
             .client
             .register_capability(vec![Registration {
@@ -2095,6 +2107,9 @@ impl LanguageServer for Backend {
                 .execute_runtime_command(command, params)
                 .await
                 .map(Some);
+        }
+        if let Ok(command) = params.command.parse::<PasteCommand>() {
+            return self.execute_paste_command(command, params).await.map(Some);
         }
         if params.command != WorkspaceHierarchy::COMMAND {
             return Err(tower_lsp::jsonrpc::Error::invalid_params("unknown command"));
