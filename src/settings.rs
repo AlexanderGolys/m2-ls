@@ -212,10 +212,6 @@ pub struct InlayHintSettings {
     /// to is declared for, as `f(Number 2)`, or with argument names `f(Number x:
     /// 2)`.
     pub arg_types: bool,
-    /// After each parenthesized value, as `(2)` or `(a + b)`: the type of
-    /// the value it evaluates to. Not after collections such as `(2,)`,
-    /// `()`, `[2]` or `{2}`, nor after a call's arguments.
-    pub after_brackets: bool,
     /// After the value a function returns.
     pub after_return: bool,
     /// After every expression.
@@ -420,7 +416,6 @@ impl From<HintConfiguration> for InlayHintSettings {
             during_assignment: after.assignment,
             arg_names: configuration.arg_names.enabled,
             arg_types: configuration.arg_types,
-            after_brackets: false,
             after_return: after.return_value,
             everywhere: configuration.everywhere,
             show_literal: !configuration.hide.literal,

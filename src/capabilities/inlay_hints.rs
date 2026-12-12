@@ -4,15 +4,17 @@
 //! and one filter shared by all of them drops the hints the settings leave
 //! out, such as those repeating what the source or a nearby hint already
 //! says. Of the places giving the type of the same value, such as an
-//! assignment, the cell it ends and the line it ends, only one is shown.
+//! assignment and the cell it ends, only one is shown; the end of a line
+//! gives the type of its last value unless a hint on that line already does.
 
 use std::cmp::Reverse;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::iter;
 
 use m2_syn::nodes::{
-    BinaryOperator, Cell, Elements, Expr, ExprBinary, ExprFunction, FunctionParams, Symbol,
+    BinaryOperator, Cell, Elements, Expr, ExprAssign, ExprBinary, ExprFunction, FunctionParams,
+    Symbol,
 };
 use m2_syn::visit::{self, Visit};
 use m2_syn::{Lex, Spanned, Token, TokenStream, TokenTree};
@@ -40,7 +42,8 @@ use crate::util::TextRangeExt;
 const NOTHING_TYPE: &str = "Nothing";
 
 /// The kind of place a hint is put at. Of the hints giving the type of the
-/// same value, the one of the earliest kind is kept.
+/// same value, the one of the earliest kind is kept; a line end competes
+/// only with the hints on its own line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum HintSource {
     /// An explicit holder request, kept at the parentheses rather than moved to a binding.
@@ -76,10 +79,15 @@ struct PlacedHint {
 
 impl PlacedHint {
     /// The hints of `placed`, one for each value: the one of the earliest
-    /// source, so the same type is not shown twice. Hints at one position
-    /// come innermost value first, as the type of `x` before that of `f x`,
-    /// and the hints of no value before both.
+    /// source, so the same type is not shown twice. A line end is a place of
+    /// its own line, so its hint is left out only where a hint of the same
+    /// value is on that line. Hints at one position come innermost value
+    /// first, as the type of `x` before that of `f x`, and the hints of no
+    /// value before both.
     fn one_per_value(placed: Vec<Self>) -> Vec<InlayHint> {
+        let (line_ends, placed): (Vec<_>, Vec<_>) = placed
+            .into_iter()
+            .partition(|hint| hint.source == HintSource::LineEnd);
         let mut kept = BTreeMap::<(Position, Position), Self>::new();
         let mut hints = Vec::new();
         for hint in placed {
@@ -98,9 +106,25 @@ impl PlacedHint {
                 }
             }
         }
+        let shown_on_line = kept
+            .values()
+            .map(Self::value_on_line)
+            .collect::<BTreeSet<_>>();
+        hints.extend(
+            line_ends
+                .into_iter()
+                .filter(|hint| !shown_on_line.contains(&hint.value_on_line())),
+        );
         hints.extend(kept.into_values());
         hints.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
         hints.into_iter().map(|placed| placed.hint).collect()
+    }
+
+    /// Where the value `self` gives the type of starts and ends, with the
+    /// line `self` is shown on.
+    fn value_on_line(&self) -> Option<(Position, Position, u32)> {
+        self.value
+            .map(|value| (value.start, value.end, self.hint.position.line))
     }
 
     /// Where `self` goes among the hints of one response: by position, then
@@ -217,7 +241,7 @@ struct HintSyntax<'a> {
     /// Every function literal, to find the parameters a call passes to.
     lambdas: Vec<&'a ExprFunction>,
     /// Every assignment expression.
-    assignments: Vec<&'a Expr>,
+    assignments: Vec<&'a ExprAssign>,
     /// The argument expressions of applications, by identity.
     call_arguments: HashSet<*const Expr>,
     /// Bytes of the expressions a `;` discards the value of.
@@ -276,7 +300,7 @@ impl<'a> Visit<'a> for HintSyntaxVisitor<'a, '_> {
     fn visit_expr(&mut self, expression: &'a Expr) {
         match expression {
             Expr::Function(lambda) => self.syntax.lambdas.push(lambda),
-            Expr::Assign(_) => self.syntax.assignments.push(expression),
+            Expr::Assign(assignment) => self.syntax.assignments.push(assignment),
             Expr::Binary(call) if matches!(call.op, BinaryOperator::Space(_)) => {
                 self.syntax
                     .call_arguments
@@ -392,7 +416,7 @@ impl<'request, 'a> HintContext<'request, 'a> {
                 ),
             );
         }
-        if options.types_enabled && (options.after_brackets || !options.bracket_kinds.is_empty()) {
+        if options.types_enabled && !options.bracket_kinds.is_empty() {
             hints.extend(
                 self.value_hints(
                     self.typed_expressions()
@@ -433,8 +457,7 @@ impl<'request, 'a> HintContext<'request, 'a> {
             Expr::Paren(_) => HintBracket::Holder,
             _ => return false,
         };
-        (self.options.bracket_kinds.contains(&kind)
-            || self.options.after_brackets && kind == HintBracket::Holder)
+        self.options.bracket_kinds.contains(&kind)
             && !self
                 .syntax
                 .call_arguments
@@ -1186,46 +1209,40 @@ impl<'request, 'a> HintContext<'request, 'a> {
             })
     }
 
-    /// Target and value operands extracted from supported assignment syntax.
+    /// The targets of every assignment and, when the names assignments bind
+    /// get hints, each assignment binding names with its value: the hint after
+    /// the name already shows their type, so no other place repeats it. An
+    /// assignment writing through a value, as `h#k = v` or `f ZZ := v`, gets
+    /// no such hint, so its value is typed where the other places put it.
     fn assignment_parts(&self) -> AssignmentParts {
+        let names_hinted = self.options.types_enabled && self.options.during_assignment;
         let mut parts = AssignmentParts::default();
-        for &expression in &self.syntax.assignments {
-            let Expr::Assign(assignment) = expression else {
-                continue;
-            };
+        for &assignment in &self.syntax.assignments {
             let assigned = assignment.parts();
-            parts
-                .assignments
-                .extend(self.document.range_for_syntax(expression));
             if let Some(target) = assigned.target.bytes(self.document) {
                 parts.targets.push(self.document.range_for_bytes(target));
             }
-            parts
-                .values
-                .extend(self.document.range_for_syntax(assigned.value));
+            if names_hinted && assigned.target.binds_names() {
+                parts
+                    .assignments
+                    .extend(self.document.range_for_syntax(assignment));
+                parts
+                    .values
+                    .extend(self.document.range_for_syntax(assigned.value));
+            }
         }
         parts
-    }
-
-    /// The parts of the `=` and `:=` assignments.
-    fn plain_assignments(&self) -> impl Iterator<Item = crate::syntax::AssignmentParts<'a>> + '_ {
-        self.syntax.assignments.iter().filter_map(|expression| {
-            let Expr::Assign(assignment) = expression else {
-                return None;
-            };
-            let parts = assignment.parts();
-            matches!(
-                parts.operator,
-                AssignmentOperator::Global | AssignmentOperator::Local
-            )
-            .then_some(parts)
-        })
     }
 
     /// Target/value pairs eligible for assignment type hints.
     fn assigned_values(&self) -> Vec<AssignedValue> {
         let mut values = Vec::new();
-        for parts in self.plain_assignments() {
+        for parts in self
+            .syntax
+            .assignments
+            .iter()
+            .map(|assignment| assignment.parts())
+        {
             let (pairs, destructured) = match parts.target {
                 AssignmentTarget::Symbol(symbol) => (vec![(symbol, parts.value)], false),
                 AssignmentTarget::List(targets) => {
@@ -1262,10 +1279,7 @@ impl<'request, 'a> HintContext<'request, 'a> {
         self.syntax
             .assignments
             .iter()
-            .filter_map(|expression| {
-                let Expr::Assign(assignment) = expression else {
-                    return None;
-                };
+            .filter_map(|assignment| {
                 let parts = assignment.parts();
                 (matches!(parts.target, AssignmentTarget::Symbol(_))
                     && self.hides_producer(parts.value))
@@ -1526,7 +1540,8 @@ mod tests {
 
         // `all(…)` ends line 1 while the `if` goes on, and the `if` ends line
         // 2 inside the parentheses; on line 4 nothing goes on. Of the sum,
-        // the line ending in `+2` reads the whole `2 +2`.
+        // the line ending in `+2` reads the whole `2 +2`, and the line closing
+        // the parentheses the assignment of it.
         assert_eq!(
             library_hints(
                 source,
@@ -1539,6 +1554,7 @@ mod tests {
                 placed(pos!(1, 35), "Boolean"),
                 placed(pos!(2, 17), "ZZ"),
                 placed(pos!(7, 3), "ZZ"),
+                placed(pos!(8, 2), "ZZ"),
             ]
         );
         // The literal ending line 6 states its type.
@@ -1554,8 +1570,9 @@ mod tests {
 
     #[test]
     fn line_ends_show_the_last_expression_complete_on_each_line() {
-        // `x+` ends with the `x` before the operator, its hint after the
-        // operator; the next line completes `x+x`. Comments are passed by.
+        // An assignment ends line 0. `x+` ends with the `x` before the
+        // operator, its hint after the operator; the next line completes
+        // `x+x`. Comments are passed by.
         let source = "x = isPrime 7\nx or -- note\nx\n";
         assert_eq!(
             library_hints(
@@ -1565,7 +1582,11 @@ mod tests {
                     ..nowhere()
                 }
             ),
-            [placed(pos!(1, 4), "Boolean"), placed(pos!(2, 1), "Boolean"),]
+            [
+                placed(pos!(0, 13), "Boolean"),
+                placed(pos!(1, 4), "Boolean"),
+                placed(pos!(2, 1), "Boolean"),
+            ]
         );
     }
 
@@ -1644,19 +1665,34 @@ mod tests {
             "isPrime 7\n",
         );
 
-        // A cell ended by `;` too, but not an assignment, whose binding
-        // takes the hint.
+        // A cell ended by `;` too, and an assignment, while no binding hint
+        // shows its type.
+        let cells = InlayHintSettings {
+            after_cell: true,
+            ..nowhere()
+        };
+        assert_eq!(
+            library_hints(source, &cells),
+            [
+                placed(pos!(0, 15), "Boolean"),
+                placed(pos!(1, 15), "Boolean"),
+                placed(pos!(2, 19), "Boolean"),
+                placed(pos!(3, 9), "Boolean"),
+            ]
+        );
+        // The binding takes the hint of the assignment it shows.
         assert_eq!(
             library_hints(
                 source,
                 &InlayHintSettings {
-                    after_cell: true,
-                    ..nowhere()
+                    during_assignment: true,
+                    ..cells
                 }
             ),
             [
                 placed(pos!(0, 15), "Boolean"),
                 placed(pos!(1, 15), "Boolean"),
+                placed(pos!(2, 1), "Boolean"),
                 placed(pos!(3, 9), "Boolean"),
             ]
         );
@@ -1691,7 +1727,7 @@ mod tests {
             library_hints(
                 source,
                 &InlayHintSettings {
-                    after_brackets: true,
+                    bracket_kinds: HashSet::from([HintBracket::Holder]),
                     ..nowhere()
                 }
             ),
@@ -1705,7 +1741,7 @@ mod tests {
             after_cell: true,
             after_line_end: true,
             after_call: true,
-            after_brackets: true,
+            bracket_kinds: HashSet::from([HintBracket::Holder]),
             show_repeated: true,
             ..nowhere()
         };

@@ -240,6 +240,15 @@ pub enum AssignmentTarget<'ast> {
     New(&'ast ExprNew),
 }
 
+impl AssignmentTarget<'_> {
+    /// Whether the target is made of names the assignment binds, as `x` of
+    /// `x = 2` and `a`, `b` of `(a, b) := (1, 2)`, rather than written to
+    /// through a value, as `h#k` of `h#k = 2` or `f ZZ` of `f ZZ := …`.
+    pub fn binds_names(&self) -> bool {
+        matches!(self, Self::Symbol(_) | Self::List(_))
+    }
+}
+
 /// The parts every assignment alternative shares.
 #[derive(Debug, Clone)]
 pub struct AssignmentParts<'ast> {

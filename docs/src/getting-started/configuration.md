@@ -351,6 +351,8 @@ Each key below belongs to `inlayHints.types.after`:
 
 `assignment` (boolean, default `true`)
 : After the name being assigned, where its type is first known or changes.
+  While on, the call, cell and line-end hints of a value assigned to a name
+  give way to it; while off, they show the value's type themselves.
 
 `brackets` (array of delimiter names, default `["parentheses"]`)
 : Select delimiters after which types are displayed. Accepted names are
@@ -360,8 +362,9 @@ Each key below belongs to `inlayHints.types.after`:
   type of its unique enclosed object. Selected holder hints are explicit
   requests and survive literal/trivial filtering, so redundant parentheses can
   request a type hint at a chosen point. That request takes precedence over
-  assignment, return, cell, and line-end placement, so the hint stays after the
-  holder. Call arguments are handled separately.
+  assignment, return, cell, and line-end placement on the holder's closing
+  line, so the hint stays after the holder; a line inside the holder still
+  ends with its own hint. Call arguments are handled separately.
 
 `return` (boolean, default `false`)
 : After the value a function returns.

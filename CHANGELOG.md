@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Line-end and cell type hints no longer vanish on assignments while
+  `inlayHints.types.after.assignment` is off. An assigned value gives its
+  hint to the name only when that hint is shown and the assignment binds a
+  name, so `h#k = v` and installations such as `f ZZ := …` always keep
+  theirs. A line end now competes only with hints on its own line, so a
+  holder hint on the closing `)` no longer removes the hint of the line
+  inside it.
+
 - S31 `unintroduced-symbol` is removed: a bare name used before any binding
   or `protect` is no longer reported for that alone. Unbound names in
   required slots stay E22, and calls on them T05.

@@ -147,7 +147,15 @@ lists every field's type, default, and interaction.
 - A parameter whose domain is stated by a method installation gets no
   additional type annotation on its uses.
 - A value's type is shown once when several enabled positions describe the
-  same value.
+  same value. A line end is the exception: with `endOfLine` on, every line
+  ending a complete expression gets a hint unless a hint of the same value is
+  already on that line, so a holder closing below does not take it away.
+- An assignment's value gives its hint to the name only when `assignment` is
+  on and the assignment binds names. With `assignment` off, `x = f y` ends its
+  line with the type like any other value; `h#k = v` and method installations
+  such as `f ZZ := …` bind no name and always keep their line-end and cell
+  hints. An installation with a codomain, `f ZZ := String => g`, evaluates to
+  the option `String => g`, so it reads `Option`.
 - A call's result is labeled with its type alone, like any other value: `f x`
   reads `T`, not `-> T`. Where the hints of a call and of its last argument
   meet, the argument's comes first.
