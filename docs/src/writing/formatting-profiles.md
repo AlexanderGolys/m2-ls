@@ -23,7 +23,7 @@ between releases. It sets these keys and keeps every other one from `core`:
 {{#include ../../../src/settings/profiles/experimental.toml}}
 ```
 
-`profile = "modern"`, its name before 2.13.0, still loads as `experimental`
+`profile = "modern"`, its name before 2.12.1, still loads as `experimental`
 with a deprecation warning.
 
 A `profile = "experimental"` file thus indents a bracket by four spaces, wraps

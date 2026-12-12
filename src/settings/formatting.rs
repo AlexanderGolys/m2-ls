@@ -66,7 +66,7 @@ pub enum FormattingProfile {
     Core,
     /// A layout tried out beyond the Core library's: four columns, spaces
     /// only, commas and arithmetic spaced, long lines wrapped. `"modern"`,
-    /// its name before 2.13.0, is read as it and reported as deprecated.
+    /// its name before 2.12.1, is read as it and reported as deprecated.
     Experimental,
 }
 
@@ -554,7 +554,7 @@ impl FormattingSettings {
             .collect()
     }
 
-    /// `profile = "modern"`, the experimental profile's name before 2.13.0,
+    /// `profile = "modern"`, the experimental profile's name before 2.12.1,
     /// read as `"experimental"`.
     fn upgrade_profile_name(group: &mut Map<String, Value>) -> Option<SettingProblem> {
         const RENAMED: &str = "modern";

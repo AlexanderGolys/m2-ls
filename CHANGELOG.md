@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.12.1 - 2026-12-12
 
 - The `modern` formatting profile is renamed `experimental`: it is a layout
   tried out beyond the Core library's, not the style of newer Core files or
