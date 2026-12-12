@@ -3,6 +3,7 @@
 use m2_syn::nodes::*;
 use m2_syn::visit::{self, Visit};
 use m2_syn::{Delimiter, DelimiterValue, Span, Spanned};
+use std::iter;
 
 use crate::analysis::Dispatch;
 use crate::analysis::QuotedName;
@@ -258,9 +259,8 @@ impl<'ast> AssignmentParts<'ast> {
     /// The expressions an installation by `:=` dispatches on, which Macaulay2
     /// requires to be hash tables, such as types: `ZZ` and `QQ` of
     /// `f(ZZ, QQ) := …`, `T` and `S` of `T + S := …`, `T` of `- T := …`, and
-    /// `T`, `P` and `I` of `new T of P from I := …`, whose `from` clause may
-    /// list several, as `Type` and `List` of `new T from (Type, List) := …`.
-    /// Any other assignment,
+    /// `T`, `P` and `I` of `new T of P from I := …`, as
+    /// [`NewSyntax::installation_domains`] spreads them. Any other assignment,
     /// such as the indexed assignment `x_i = v`, dispatches on none.
     pub fn installation_domains(&self) -> Vec<&'ast Expr> {
         if self.operator != AssignmentOperator::Local {
@@ -273,15 +273,7 @@ impl<'ast> AssignmentParts<'ast> {
             AssignmentTarget::Operator(Expr::Binary(binary)) => vec![&binary.left, &binary.right],
             AssignmentTarget::Operator(Expr::Prefix(prefix)) => vec![&prefix.expr],
             AssignmentTarget::Operator(Expr::Postfix(postfix)) => vec![&postfix.expr],
-            AssignmentTarget::New(new) => std::iter::once(&*new.class)
-                .chain(new.of_clause.iter().map(|clause| &*clause.expr))
-                .chain(
-                    new.from_clause
-                        .iter()
-                        .flat_map(|clause| clause.expr.arguments())
-                        .flatten(),
-                )
-                .collect(),
+            AssignmentTarget::New(new) => new.installation_domains(),
             _ => Vec::new(),
         }
     }
@@ -463,6 +455,31 @@ impl Spanned for Destructuring<'_> {
 pub trait ClauseSyntax {
     /// The wrapped expression: `E` of `then E`, `else E`, `of E`, or `from E`.
     fn clause_value(&self) -> &Expr;
+}
+
+/// The method a `new` installation makes.
+pub trait NewSyntax {
+    /// The domains `new T of P from I := …` dispatches on: `T`, `P` and `I`.
+    /// Without an `of` clause a sequence of one to three types in the `from`
+    /// clause is spread, so `new T from (Type, List) := …` installs on `T`,
+    /// `Type` and `List`; after one Macaulay2 takes the `from` clause whole,
+    /// and refuses a sequence there as no hash table.
+    fn installation_domains(&self) -> Vec<&Expr>;
+}
+
+impl NewSyntax for ExprNew {
+    fn installation_domains(&self) -> Vec<&Expr> {
+        let parent = self.of_clause.as_ref().map(ClauseSyntax::clause_value);
+        let initializer = self.from_clause.as_ref().map(ClauseSyntax::clause_value);
+        let initializers = match (parent, initializer) {
+            (None, Some(initializer)) => initializer.arguments().into_iter().flatten().collect(),
+            _ => Vec::from_iter(initializer),
+        };
+        iter::once(self.class.as_ref())
+            .chain(parent)
+            .chain(initializers)
+            .collect()
+    }
 }
 
 impl ClauseSyntax for ThenClause {

@@ -17,7 +17,7 @@ use super::*;
 use crate::macaulay2::Macaulay2Conventions;
 use crate::source::SyntaxSource;
 use crate::syntax::{
-    AssignmentOperator, AssignmentSyntax, AssignmentTarget, ClauseSyntax, LambdaSyntax,
+    AssignmentOperator, AssignmentSyntax, AssignmentTarget, LambdaSyntax, NewSyntax,
 };
 
 /// The callable that installs a method by a call, `installMethod(f, T, g)`.
@@ -482,13 +482,7 @@ impl Analysis {
     /// class, parent, and instance types.
     fn new_shape(new: &ExprNew) -> Option<InstallationShape<'_>> {
         new.class.symbol_name()?;
-        let mut domain = vec![new.class.as_ref()];
-        if let Some(parent) = &new.of_clause {
-            domain.extend(installation_domain(parent.clause_value())?);
-        }
-        if let Some(instance) = &new.from_clause {
-            domain.extend(installation_domain(instance.clause_value())?);
-        }
+        let domain = new.installation_domains();
         Some(InstallationShape {
             head: MethodHead::Operator(Operator {
                 token: ObjectName::new(<Token![new]>::SPELLING),
