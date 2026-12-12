@@ -139,9 +139,9 @@ The [formatter](../writing/formatting.md) reproduces the layout of the
 Macaulay2 Core library. Every key is one fixed choice, applied the same way
 to every file.
 
-`formatting.profile` (`"core"` or `"modern"`, default `"core"`)
+`formatting.profile` (`"core"` or `"experimental"`, default `"core"`)
 : A built-in preset under every key below: `"core"` is the defaults listed
-  here, `"modern"` four columns with spaces and wrapped lines. Keys set
+  here, `"experimental"` four columns with spaces and wrapped lines. Keys set
   explicitly win over the preset. [Profiles](../writing/formatting-profiles.md)
   lists the values of each.
 

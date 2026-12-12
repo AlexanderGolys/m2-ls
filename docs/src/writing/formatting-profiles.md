@@ -14,15 +14,18 @@ The default: the layout of the Macaulay2 Core library. Its values are the
 {{#include ../../../src/settings/defaults.toml:formatting}}
 ```
 
-## `modern` { #modern }
+## `experimental` { #experimental }
 
-The four-column style of the newer Core files and of the current Emacs
-`M2-mode`. It sets these keys and keeps every other one from `core`:
+A layout tried out beyond the Core library's; its rules may still change
+between releases. It sets these keys and keeps every other one from `core`:
 
 ```toml
-{{#include ../../../src/settings/profiles/modern.toml}}
+{{#include ../../../src/settings/profiles/experimental.toml}}
 ```
 
-A `profile = "modern"` file thus indents a bracket by four spaces, wraps
+`profile = "modern"`, its name before 2.13.0, still loads as `experimental`
+with a deprecation warning.
+
+A `profile = "experimental"` file thus indents a bracket by four spaces, wraps
 lines longer than 100 columns, and spaces lambda parameters like other
 commas, `(x, y) ->`.

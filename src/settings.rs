@@ -575,7 +575,8 @@ pub struct SettingProblem {
 enum SettingIssue {
     /// It does not deserialize, for this reason; the default applies.
     Invalid(String),
-    /// Its key is deprecated; it is read as the settings described.
+    /// Its key, or a value it names, is deprecated; it is read as the
+    /// settings described.
     Deprecated(&'static str),
     /// Its key no longer means anything, for the reason given; it is ignored.
     Removed(&'static str),
@@ -1331,16 +1332,19 @@ mod tests {
     /// A profile sets every key it names, and a key set explicitly wins.
     #[test]
     fn profiles_lay_a_preset_under_explicit_keys() {
-        let modern = valid_settings(serde_json::json!({
-            "formatting": {"profile": "modern", "indent": {"width": 2}}
+        let experimental = valid_settings(serde_json::json!({
+            "formatting": {"profile": "experimental", "indent": {"width": 2}}
         }))
         .formatting;
-        assert_eq!(modern.profile, FormattingProfile::Modern);
-        assert_eq!(modern.indent.width, NonZeroUsize::new(2).unwrap());
-        assert_eq!(modern.indent.whitespace, IndentWhitespace::Spaces);
-        assert_eq!(modern.lines.breaks, LineBreaks::Wrap);
-        assert_eq!(modern.spacing.operators.binary("+"), Some(Spacing::Spaced));
-        assert_eq!(modern.spacing.lambda_param_comma(), Spacing::Spaced);
+        assert_eq!(experimental.profile, FormattingProfile::Experimental);
+        assert_eq!(experimental.indent.width, NonZeroUsize::new(2).unwrap());
+        assert_eq!(experimental.indent.whitespace, IndentWhitespace::Spaces);
+        assert_eq!(experimental.lines.breaks, LineBreaks::Wrap);
+        assert_eq!(
+            experimental.spacing.operators.binary("+"),
+            Some(Spacing::Spaced)
+        );
+        assert_eq!(experimental.spacing.lambda_param_comma(), Spacing::Spaced);
         let core = &ServerSettings::defaults().formatting;
         assert_eq!(core.profile, FormattingProfile::Core);
         assert_eq!(core.spacing.lambda_param_comma(), Spacing::Tight);

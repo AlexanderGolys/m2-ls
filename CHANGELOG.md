@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The `modern` formatting profile is renamed `experimental`: it is a layout
+  tried out beyond the Core library's, not the style of newer Core files or
+  Emacs `M2-mode`. `profile = "modern"` still loads as `experimental`, with
+  a deprecation warning.
+
 - A call's result hint is its type alone, as any value's is: `f x` reads
   `T`, no longer `-> T`.
 

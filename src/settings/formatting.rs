@@ -6,7 +6,7 @@
 //!
 //! ```toml
 //! [formatting]
-//! profile = "modern"          # start from the 4-column, spaces-only preset
+//! profile = "experimental"    # start from the 4-column, spaces-only preset
 //!
 //! [formatting.indent]
 //! width = 2                   # but two columns per bracket
@@ -64,9 +64,10 @@ pub enum FormattingProfile {
     /// The Core library: five columns per bracket written with Emacs tabs,
     /// line breaks kept.
     Core,
-    /// The newer Core files and the current Emacs `M2-mode`: four columns,
-    /// spaces only, commas and arithmetic spaced, long lines wrapped.
-    Modern,
+    /// A layout tried out beyond the Core library's: four columns, spaces
+    /// only, commas and arithmetic spaced, long lines wrapped. `"modern"`,
+    /// its name before 2.13.0, is read as it and reported as deprecated.
+    Experimental,
 }
 
 /// A setting fixed to a value, or `"keep"`: left as each document writes it,
@@ -468,7 +469,7 @@ impl FormattingProfile {
     fn preset(self) -> Value {
         let preset = match self {
             Self::Core => return Value::Object(Map::new()),
-            Self::Modern => include_str!("profiles/modern.toml"),
+            Self::Experimental => include_str!("profiles/experimental.toml"),
         };
         toml::from_str(preset).unwrap_or_else(|error| panic!("the {self:?} profile: {error}"))
     }
@@ -490,12 +491,14 @@ impl SettingsGroup for FormattingSettings {
     /// | `operators.spacesAround`, `operators.compact` | `spacing.operators.spaced` and `spacedPrefix`, `tight` |
     /// | `brackets.spacesInside`, `brackets.compact` | `spacing.bracketsInside`, pair by pair |
     /// | `compactFactorOperators` | removed: `spacing.indexContextTight` covers its one measured case |
+    /// | `profile = "modern"` | `profile = "experimental"` |
     ///
     /// `useTabs`, `softLineWidth` and `spaceInBraces`, deprecated in 2.7.0,
     /// are read into the 2.9.0 keys first.
     fn upgrade_group(group: &mut Map<String, Value>) -> Vec<SettingProblem> {
         let mut problems = Self::upgrade_2_7_keys(group);
         problems.extend(Self::upgrade_flat_keys(group));
+        problems.extend(Self::upgrade_profile_name(group));
         problems
     }
 }
@@ -549,6 +552,21 @@ impl FormattingSettings {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    /// `profile = "modern"`, the experimental profile's name before 2.13.0,
+    /// read as `"experimental"`.
+    fn upgrade_profile_name(group: &mut Map<String, Value>) -> Option<SettingProblem> {
+        const RENAMED: &str = "modern";
+        if group.get(Self::PROFILE_KEY)?.as_str()? != RENAMED {
+            return None;
+        }
+        Self::upgrade_deprecated_key(
+            group,
+            Self::PROFILE_KEY,
+            "`profile = \"experimental\"`",
+            |_| serde_json::json!({ Self::PROFILE_KEY: "experimental" }),
+        )
     }
 
     /// The 2.9.0 flat keys, read into the grouped schema; see

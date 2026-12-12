@@ -155,13 +155,12 @@ opts = {
 ## Profiles { #profiles }
 
 `profile = "core"` (default) is the layout described above. `profile =
-"modern"` is the four-column style of the newer Core files and the current
-Emacs `M2-mode`: width 4 with spaces, and long lines wrapped. A key you set
-yourself wins over the profile:
+"experimental"` tries out a layout beyond Core's: width 4 with spaces, and
+long lines wrapped. A key you set yourself wins over the profile:
 
 ```toml
 [formatting]
-profile = "modern"
+profile = "experimental"
 
 [formatting.indent]
 width = 2

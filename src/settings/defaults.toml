@@ -32,8 +32,8 @@ fixActionOnly = []
 # ANCHOR: formatting
 [formatting]
 # The preset under every key below: "core" is this table, the layout of the
-# Macaulay2 Core library; "modern" (src/settings/profiles/modern.toml) its
-# newer 4-column files and Emacs M2-mode. Keys set explicitly override it.
+# Macaulay2 Core library; "experimental" (src/settings/profiles/experimental.toml)
+# four columns with spaces and wrapped lines. Keys set explicitly override it.
 profile = "core"
 # Parentheses the syntax does not need, as in `(a*b) + c`: "off", "action"
 # (the "Remove redundant parentheses in file" source action), or "format" (also

@@ -494,8 +494,8 @@ fn formatter_follows_the_core_layout_rules() {
             "result = someFunction(\n     firstArgument, secondArgument,\n     thirdArgument)\n",
         ),
         (
-            "the modern profile indents by 4 with spaces and spaces arithmetic",
-            "[formatting]\nprofile = \"modern\"\n",
+            "the experimental profile indents by 4 with spaces and spaces arithmetic",
+            "[formatting]\nprofile = \"experimental\"\n",
             "f = x -> (\nif x then (\ny)\nelse x+1)\n",
             "f = x -> (\n    if x then (\n        y)\n    else x + 1)\n",
         ),

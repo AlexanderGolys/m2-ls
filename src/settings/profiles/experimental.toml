@@ -1,0 +1,14 @@
+# The `experimental` formatting profile: four columns with spaces, wrapped
+# lines and spaced lambda parameters, a layout tried out beyond the Core
+# library's. Every key not named here keeps its value from the defaults
+# file, and a key the configuration sets wins over both.
+
+[indent]
+width = 4
+whitespace = "spaces"
+
+[lines]
+breaks = "wrap"
+
+[spacing]
+lambdaParamComma = "sameAsComma"
