@@ -17,7 +17,6 @@ mod naming;
 mod native_dispatch;
 mod parse;
 mod predicate_declaration;
-mod symbol_introduction;
 
 use std::iter;
 
@@ -53,10 +52,6 @@ struct DocumentContext<'context> {
     syntax: &'context SyntaxSnapshot,
     /// Source data supplying text and coordinate conversions.
     source: &'context DocumentSource,
-    /// Object visibility at each source occurrence.
-    knowledge: &'context ObjectRegistry,
-    /// The packages the document declares, whose exports create their symbols.
-    packages: &'context SourcePackages,
 }
 
 /// What the documentation occasion provides: the package documentation the
@@ -257,8 +252,6 @@ fn spawn_all(
         analysis,
         syntax,
         source,
-        knowledge,
-        packages,
     };
     document::naming_conventions(&context, &mut sink);
     method_typical_value::MethodTypicalValue::spawn(&context, &mut sink);

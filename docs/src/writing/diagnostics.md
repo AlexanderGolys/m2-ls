@@ -101,7 +101,6 @@ next.
 | `T05` | `call-domain-mismatch` | warning | no known method domain can accept the inferred argument types, or no method of an operator its operand types: `"(" \| dir` with an unbound `dir`, a `Symbol`. It marks the operator with the values beside it and names the operands that are names; uncertain matches remain valid. A call in a function body runs when the function is called, so it may reach methods installed below it |
 | `T07` | `call-arity-mismatch` | warning | a fixed-parameter source lambda called with the wrong argument count; computed sequences of unknown length remain unchecked |
 | `T06` | `option-value-mismatch` | warning | an option value of none of the documented types, or a symbol outside the values the option accepts |
-| `S31` | `unintroduced-symbol` | warning | the first use of an unbound bare symbol in a scope, before assignment or protection; quoted symbols and member keys are excluded |
 | `S01` | `option-key-convention` | hint | an option name or unbound symbol value that does not use PascalCase in an option declaration or a call |
 | `S02` | `unused-binding` | warning | a local that is never read; names starting with `_` are exempt |
 | `S03` | `redundant-control-parentheses` | hint | parentheses the keyword already delimits: `if (n > 0) then` |
@@ -460,16 +459,3 @@ an unknown name as a Symbol.
 `specNet SpecNet := SpecNet => identity` can be simplified to
 `specNet SpecNet := identity`. Differing annotations remain as overrides.
 The removal fix preserves the implementation and retains annotations containing comments.
-
-## Introducing symbolic constants { #symbol-introductions }
-
-`S31` catches the first unbound bare name in each lexical scope, including
-option values and hash-table entries. Assign a value before reading it, or
-use `protect Strategy` before using `Strategy` as a symbolic constant.
-Explicit `symbol Strategy` quotes a symbol instead of reading its binding;
-member names such as `object.Strategy` likewise do not read a local binding.
-
-A required value gets the more specific `E22` instead. This includes the
-type in `method(TypicalValue => MissingType)`. An unknown environment is
-still unknown: declare imports and source dependencies so these checks can
-resolve names from other files.

@@ -204,18 +204,6 @@ CONSTRUCTOR_TYPICAL_VALUE {
         severity: HINT,
     }
 
-    /// A bare symbol is first used without a binding or earlier protection.
-    /// Explicit quoted symbols and member names do not read bindings.
-    ///
-    /// ```m2
-    /// defaults = {Strategy => MissingValue}
-    /// ```
-UNINTRODUCED_SYMBOL {
-        code: "S31",
-        name: "unintroduced-symbol",
-        severity: WARNING,
-    }
-
     /// A local binding that is never read. Names starting with `_` are exempt.
     ///
     /// ```m2

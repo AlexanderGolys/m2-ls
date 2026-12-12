@@ -17,7 +17,6 @@ use crate::syntax::BindingReferences;
 pub(super) fn spawn(context: &DocumentContext, sink: &mut DiagnosticSink) {
     unused_binding(context, sink);
     super::predicate_declaration::PredicateDeclaration::spawn(context, sink);
-    super::symbol_introduction::SymbolIntroductions::spawn(context, sink);
 }
 
 /// Checks that type names are PascalCase or uppercase. Functions and locals
@@ -49,7 +48,6 @@ fn unused_binding(context: &DocumentContext, sink: &mut DiagnosticSink) {
         analysis,
         syntax,
         source,
-        ..
     } = context;
     let mut references = BindingReferences::default();
     for cell in syntax.cells().iter().filter_map(ParsedCell::syntax) {

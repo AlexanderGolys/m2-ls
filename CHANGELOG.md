@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- S31 `unintroduced-symbol` is removed: a bare name used before any binding
+  or `protect` is no longer reported for that alone. Unbound names in
+  required slots stay E22, and calls on them T05.
+
 - E27 `single-type-dispatch` is removed: `method(Dispatch => Type)` is no
   longer reported.
 

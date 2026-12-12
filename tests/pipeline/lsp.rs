@@ -425,8 +425,6 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
             "Disable S05 in this file",
             "Disable S16 on this line",
             "Disable S16 in this file",
-            "Disable S31 on this line",
-            "Disable S31 in this file",
             "Fix all in file",
             "Remove redundant parentheses in file"
         ]

@@ -2220,8 +2220,7 @@ mod tests {
             document
                 .diagnostics()
                 .iter()
-                .all(|diagnostic| matches!(diagnostic.rule.code,
-                    code if code == catalog::UNRESOLVED_VALUE.code || code == catalog::UNINTRODUCED_SYMBOL.code)),
+                .all(|diagnostic| diagnostic.rule.code == catalog::UNRESOLVED_VALUE.code),
             "an already-simplest condition must not be reported: {:?}",
             document
                 .diagnostics()

@@ -810,11 +810,8 @@ async fn nonpackage_loaders_do_not_supply_ambient_values() {
     server.initialize(&workspace.root_uri()).await;
     let opened = server.open_document(&fragment, source).await;
     let diagnostics = response_array(&opened["params"]["diagnostics"]);
-    assert_eq!(
-        diagnostic_lines(diagnostics, "S31"),
-        vec![0, 1, 2],
-        "{opened}"
-    );
+    assert_eq!(diagnostic_lines(diagnostics, "T05"), vec![0, 1], "{opened}");
+    assert_eq!(diagnostic_lines(diagnostics, "T02"), vec![2], "{opened}");
     let definition = server
         .request(
             "textDocument/definition",
@@ -843,7 +840,7 @@ async fn package_contexts_observe_include_order_and_file_local_boundaries() {
     server.initialize(&workspace.root_uri()).await;
     let opened = server.open_document(&fragment, source).await;
     let diagnostics = response_array(&opened["params"]["diagnostics"]);
-    assert_eq!(diagnostic_lines(diagnostics, "S31"), vec![1, 2], "{opened}");
+    assert_eq!(diagnostic_lines(diagnostics, "T05"), vec![1, 2], "{opened}");
     server.shutdown().await;
 }
 
@@ -887,7 +884,7 @@ async fn source_imports_activate_in_source_order() {
     let opened = server.open_document(&workspace.uri, source).await;
     let diagnostics = response_array(&opened["params"]["diagnostics"]);
     let lines = |code| diagnostic_lines(diagnostics, code);
-    assert_eq!(lines("S31"), vec![0], "{opened}");
+    assert_eq!(lines("T05"), vec![0], "{opened}");
     assert_eq!(lines("E22"), vec![1], "{opened}");
     assert_eq!(lines("S19"), vec![4], "{opened}");
     assert!(

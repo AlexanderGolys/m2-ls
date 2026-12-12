@@ -144,7 +144,6 @@ async fn declarations_and_fixed_calls_report_their_contracts() {
         ("f = method(TypicalValue => missingType)\n", "E22", true),
         // An installation dispatches on its domains, which a symbol cannot be.
         ("net Mistyped := x -> x\n", "E22", true),
-        ("net Mistyped := x -> x\n", "S31", false),
         ("Mistyped + ZZ := (x, y) -> x\n", "E22", true),
         (
             "new HashTable of Mistyped from List := (A, B, l) -> l\n",
@@ -166,9 +165,6 @@ async fn declarations_and_fixed_calls_report_their_contracts() {
             "E01",
             false,
         ),
-        ("x = Unintroduced\n", "S31", true),
-        ("protect Introduced\nx = Introduced\n", "S31", false),
-        ("x = symbol Explicit\n", "S31", false),
         (
             "Widget = new Type of HashTable\nwidget = method()\n",
             "S10",

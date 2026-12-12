@@ -23,8 +23,9 @@ diagnostics `m2-ls` publishes for a file Claude reads or edits come back to
 Claude unasked, worded as the fix:
 
 ```text
-⚠ [Line 13:12] `Ip2` is first used without a binding; assign it or introduce
-  the symbolic constant with `protect Ip2` before use [S31] (unintroduced-symbol)
+⚠ [Line 13:1] No method of `SPACE` accepts operands of types (`helper`:
+  `Symbol`, `ZZ`); `helper` has no binding, so it is a symbol: define or import
+  it [T05] (call-domain-mismatch)
 ```
 
 ## Configuration

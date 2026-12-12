@@ -1212,19 +1212,13 @@ mod tests {
         let document =
             DocumentSnapshot::from_text(source.into(), &ObjectRegistry::default()).unwrap();
         let uri = Url::parse("file:///test.m2").unwrap();
-        let mut diagnostics = visible_diagnostics(
+        let diagnostics = visible_diagnostics(
             &document,
             &uri,
             &ServerSettings::defaults().diagnostics.clone(),
             &SourceResolver::default(),
             None,
         );
-        diagnostics.retain(|diagnostic| {
-            diagnostic.code
-                != Some(NumberOrString::String(
-                    catalog::UNINTRODUCED_SYMBOL.code.as_str().to_owned(),
-                ))
-        });
         assert!(available_code_actions(
             &document,
             &uri,
