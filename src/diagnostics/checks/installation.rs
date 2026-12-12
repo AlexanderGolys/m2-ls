@@ -15,9 +15,13 @@ use crate::macaulay2::Macaulay2Conventions;
 use crate::object_registry::{ObjectName, OperatorForm};
 use crate::typesystem::{TypeKnowledge, TypeRole};
 
+/// The most types a binary method's pairwise fold looks a method up for.
+const BINARY_METHOD_LOOKUP_ARITY: usize = 2;
+
 /// Spawns every diagnostic found for the context's installation.
 pub(super) fn spawn(context: &InstallationContext, sink: &mut DiagnosticSink) {
     install_no_effect(context, sink);
+    binary_method_arity(context, sink);
     operator_not_flexible(context, sink);
     install_arity(context, sink);
     install_option_form(context, sink);
@@ -126,28 +130,6 @@ fn install_no_effect(context: &InstallationContext, sink: &mut DiagnosticSink) {
                 );
             }
         }
-        MethodHead::Function(name)
-            if method.domain.len() > 2
-                && context.analysis.is_binary_method_function(
-                    name.name(),
-                    installation.span.start,
-                    context.knowledge,
-                ) =>
-        {
-            sink.spawn(
-                &catalog::INSTALL_NO_EFFECT,
-                Finding::new(
-                    installation.span,
-                    format!(
-                        "Installing a method of {} types on `{name}` has no effect: `{name}` is a \
-                         `Binary => true` method, so it folds `{name}(a, b, c)` into \
-                         `{name}({name}(a, b), c)` and only looks up methods of one or two types. \
-                         Install the two-type method instead; longer calls fold through it.",
-                        method.domain.len()
-                    ),
-                ),
-            );
-        }
         MethodHead::Function(name) => {
             let start = installation.span.start;
             if context
@@ -203,6 +185,37 @@ fn install_no_effect(context: &InstallationContext, sink: &mut DiagnosticSink) {
             );
         }
     }
+}
+
+/// Warns when an installation of three or more types targets a binary
+/// method, whose pairwise fold only looks up methods of one or two types.
+fn binary_method_arity(context: &InstallationContext, sink: &mut DiagnosticSink) {
+    let installation = context.installation;
+    let arity = installation.method.domain.len();
+    let MethodHead::Function(name) = &installation.method.head else {
+        return;
+    };
+    if arity <= BINARY_METHOD_LOOKUP_ARITY
+        || !context.analysis.is_binary_method_function(
+            name.name(),
+            installation.span.start,
+            context.knowledge,
+        )
+    {
+        return;
+    }
+    sink.spawn(
+        &catalog::BINARY_METHOD_ARITY,
+        Finding::new(
+            installation.span,
+            format!(
+                "`{name}` is a `Binary => true` method, which folds a longer call pairwise: \
+                 `{name}(a, b, c)` runs `{name}({name}(a, b), c)`, so no call looks up this \
+                 method of {arity} types. Install `{name}` for two types; longer calls fold \
+                 through it."
+            ),
+        ),
+    );
 }
 
 /// Why a `<-` installation is never called, if it is not. M2 evaluates

@@ -535,10 +535,8 @@ RING_VARIABLE_NAMING {
     /// A method installed on something that does not dispatch to it: a plain
     /// function rather than a `method()`, a mutable hash table that is no
     /// type, which no value has as its class, the binary form of `??`, a `<-`
-    /// method for anything but one non-symbol type, a method of three or more
-    /// types on a `Binary => true` method function, which folds such calls
-    /// pairwise, or an operator the interpreter evaluates itself for the
-    /// operand classes. M2 evaluates
+    /// method for anything but one non-symbol type, or an operator the
+    /// interpreter evaluates itself for the operand classes. M2 evaluates
     /// `x <- v` by assigning a symbol `x` directly and otherwise calling the
     /// one-type method of `class x`, yet `installMethod` accepts every other
     /// domain. Likewise it computes arithmetic and comparison on native numbers
@@ -559,11 +557,6 @@ RING_VARIABLE_NAMING {
     ///
     /// ```m2
     /// ZZ + QQ := (a, b) -> a
-    /// ```
-    ///
-    /// ```m2
-    /// join3 = method(Binary => true)
-    /// join3(ZZ, ZZ, ZZ) := (a, b, c) -> a + b + c
     /// ```
 INSTALL_NO_EFFECT {
         code: "E01",
@@ -752,18 +745,40 @@ BINARY_METHOD_DISPATCH {
     }
 
     /// `Options` on a `Binary => true` method. Macaulay2 builds such a method
-    /// on an unfinished path: the result is no `MethodFunctionWithOptions`, so
-    /// `methodOptions` reports none for it, and its option handling bypasses
-    /// the ordinary method machinery. Declare the method without `Binary`, or
-    /// without options.
+    /// on a path of its own that misreads its arguments: it spreads a single
+    /// argument of any `VisibleList` class, an `Array` included, into the
+    /// arguments of the call, so `combine [1, 2]` runs `combine(1, 2)` and
+    /// `combine []` finds no method even with `combine Array` installed. The
+    /// result is also no `MethodFunctionWithOptions`, so `methodOptions`
+    /// reports none for it. Declare the method without `Binary`, or without
+    /// options.
     ///
     /// ```m2
     /// combine = method(Binary => true, Options => {Weight => 1})
+    /// combine(ZZ, ZZ) := o -> (a, b) -> a + b
+    /// combine Array := o -> a -> #a
+    /// combine [1, 2] -- 3, not 2
     /// ```
 BINARY_METHOD_OPTIONS {
         code: "E30",
         name: "binary-method-options",
         severity: ERROR,
+    }
+
+    /// An installation of three or more types on a `Binary => true` method.
+    /// A binary method folds a longer call pairwise from the left, so
+    /// `f(a, b, c)` runs `f(f(a, b), c)` and every lookup asks for a method
+    /// of one or two types: the installation is stored but never called.
+    /// Install the two-type method, which longer calls fold through.
+    ///
+    /// ```m2
+    /// join3 = method(Binary => true)
+    /// join3(ZZ, ZZ, ZZ) := (a, b, c) -> a + b + c
+    /// ```
+BINARY_METHOD_ARITY {
+        code: "E31",
+        name: "binary-method-arity",
+        severity: WARNING,
     }
 
     /// A sum, difference or product of matrices whose dimensions the program

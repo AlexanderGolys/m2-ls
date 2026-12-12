@@ -9,9 +9,10 @@
   honour. E29 `binary-method-dispatch` warns of a `Dispatch` option, which
   a binary method ignores, or with `Dispatch => Type` turns into lookup of
   the arguments as types themselves. E30 `binary-method-options` reports
-  `Options`, which Macaulay2 builds no `MethodFunctionWithOptions` for. E01
-  `install-no-effect` now covers an installation of three or more types on
-  a binary method, whose calls fold pairwise and never look it up.
+  `Options`, with which Macaulay2 spreads a single `Array` argument into the
+  call's arguments. E31 `binary-method-arity` warns of an installation of
+  three or more types, which the pairwise fold of a binary method never
+  looks up.
 
 ## 2.12.1 - 2026-12-12
 

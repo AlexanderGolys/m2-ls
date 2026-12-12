@@ -1438,9 +1438,10 @@ impl<'a> ExpressionChecks<'a, '_> {
             self.spawn(
                 &catalog::BINARY_METHOD_OPTIONS,
                 options,
-                "Macaulay2 cannot combine `Binary => true` with `Options`: the method it builds \
-                 is no `MethodFunctionWithOptions`, so `methodOptions` reports no options for \
-                 it; drop `Binary` or `Options`",
+                "Macaulay2 mishandles `Binary => true` with `Options`: it spreads a single \
+                 `Array` or other `VisibleList` argument into the call's arguments, so `f [1, 2]` \
+                 runs `f(1, 2)` and `f []` finds no method, and `methodOptions` reports no \
+                 options for it; drop `Binary` or `Options`",
             );
         }
     }

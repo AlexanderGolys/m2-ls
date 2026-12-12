@@ -66,7 +66,7 @@ next.
 | `X04` | `multiple-assignment-targets` | error | a parallel-assignment target that cannot be assigned: `(a, 1) = (2, 3)` |
 | `X05` | `colon-equal-part-assignment` | error | `L#0 := 5`; parts are assigned with `=` |
 | `X06` | `parallel-assignment-arity` | error | `(a, b) = (1, 2, 3)` |
-| `E01` | `install-no-effect` | warning | an installation nothing dispatches to: on a plain function, on a mutable hash table that is no type, the binary `??`, a `<-` method on anything but one non-symbol type, a method of three or more types on a `Binary => true` method, which folds such calls pairwise, or an operator the interpreter [evaluates itself](#native-operands) for those operands: `ZZ + QQ := …` |
+| `E01` | `install-no-effect` | warning | an installation nothing dispatches to: on a plain function, on a mutable hash table that is no type, the binary `??`, a `<-` method on anything but one non-symbol type, or an operator the interpreter [evaluates itself](#native-operands) for those operands: `ZZ + QQ := …` |
 | `E02` | `operator-not-flexible` | error | an installation on an operator users cannot extend: `ZZ === ZZ := …` |
 | `E03` | `install-arity` | error | `g(ZZ, ZZ) := (a, b, c) -> a` |
 | `E04` | `install-needs-colon-equals` | error | `g ZZ = n -> n`; installations use `:=` |
@@ -91,7 +91,8 @@ next.
 | `E26` | `library-global-value` | error | giving a library setting Macaulay2 lets you rebind a value it cannot hold: another class than it holds, `allowableThreads = matrix {{1}}`, or an integer outside its accepted range, `allowableThreads = 0` |
 | `E28` | `install-domain-refused` | error | an installation domain that is no mutable hash table, such as a number, a string or a module; install it for a type |
 | `E29` | `binary-method-dispatch` | warning | `method(Binary => true, Dispatch => …)`: a binary method dispatches each pair of arguments on their classes and ignores `Dispatch`, except `Dispatch => Type`, which looks the arguments up as types themselves |
-| `E30` | `binary-method-options` | error | `method(Binary => true, Options => …)`: Macaulay2 builds no `MethodFunctionWithOptions` for it, so `methodOptions` reports none; drop `Binary` or `Options` |
+| `E30` | `binary-method-options` | error | `method(Binary => true, Options => …)`: Macaulay2 spreads a single `Array` or other `VisibleList` argument into the call's arguments, so `f [1, 2]` runs `f(1, 2)` and `f []` finds no method, and `methodOptions` reports no options; drop `Binary` or `Options` |
+| `E31` | `binary-method-arity` | warning | `f(ZZ, ZZ, ZZ) := …` on a `Binary => true` method `f`: calls fold pairwise, `f(a, b, c)` runs `f(f(a, b), c)`, so no call looks the method up; install it for two types |
 | `T01` | `parallel-assignment-type` | error | `(a, b) = 5` |
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |
