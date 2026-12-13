@@ -6,7 +6,7 @@ use crate::analysis::{Analysis, TypeChecker};
 use crate::object_registry::ObjectRegistry;
 use crate::source::SyntaxSource;
 use crate::syntax::{ClauseSyntax, ExpressionSyntax};
-use crate::typesystem::TypeRole;
+use crate::typesystem::CoreType;
 
 use super::unary_call::UnarySymbolCall;
 use super::RewriteKind;
@@ -53,11 +53,11 @@ impl<'ast> ConstructorCall<'ast> {
         let checker = TypeChecker::new(analysis, registry);
         let families = [
             (
-                TypeRole::SelfInitializingType,
+                CoreType::SelfInitializingType,
                 RewriteKind::SelfInitializingConstructor,
             ),
-            (TypeRole::HeaderType, RewriteKind::HeaderConstructor),
-            (TypeRole::WrapperType, RewriteKind::WrapperConstructor),
+            (CoreType::HeaderType, RewriteKind::HeaderConstructor),
+            (CoreType::WrapperType, RewriteKind::WrapperConstructor),
         ];
         let (_, kind) = families.into_iter().find(|(role, _)| {
             checker.is_subtype(&class, &role.object_name(), position, &knowledge)
@@ -66,7 +66,7 @@ impl<'ast> ConstructorCall<'ast> {
             return Some(kind);
         }
         let input = analysis.infer_expression_static_type(self.value, source, &knowledge)?;
-        [TypeRole::List, TypeRole::Sequence]
+        [CoreType::List, CoreType::Sequence]
             .into_iter()
             .any(|role| checker.is_subtype(&input, &role.object_name(), position, &knowledge))
             .then_some(kind)

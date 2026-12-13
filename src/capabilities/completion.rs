@@ -21,7 +21,7 @@ use crate::record_lsp::LspKnowledge;
 use crate::source::{SourceNavigation, SyntaxSource};
 use crate::string_literal::{LiteralSource, StringDelimiter};
 use crate::syntax::ExpressionSyntax;
-use crate::typesystem::{SubtypeEvidence, TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, SubtypeEvidence, TypeKnowledge};
 
 /// Language keywords offered alongside visible symbol completions.
 const COMPLETION_KEYWORDS: &[&str] = &[
@@ -499,7 +499,7 @@ impl CompletionPattern for NewTypePattern {
             .document
             .syntax_bytes(new_statement.class.as_ref())?;
         (class.start <= symbol_bytes.start && symbol_bytes.end <= class.end).then(|| {
-            CompletionQuery::new(prefix, KnownSymbols::of_type(TypeRole::Type.object_name()))
+            CompletionQuery::new(prefix, KnownSymbols::of_type(CoreType::Type.object_name()))
         })
     }
 }
@@ -729,7 +729,7 @@ fn binding_matches_type(
     required_type: &ObjectName,
     knowledge: &dyn CompletionKnowledge,
 ) -> bool {
-    if required_type == &TypeRole::Type.object_name() && binding.state.source_type.is_some() {
+    if required_type == &CoreType::Type.object_name() && binding.state.source_type.is_some() {
         return true;
     }
     let Some(inferred) = &binding.state.inferred_type else {

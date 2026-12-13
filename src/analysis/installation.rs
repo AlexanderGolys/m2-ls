@@ -208,8 +208,8 @@ impl<'ast> MethodDeclaration<'ast> {
 
     /// The runtime class `method` picks: `Binary => true` first, then a single
     /// `Dispatch` of `Thing` or `Type`, then whether there are options.
-    pub(super) fn runtime_class(self) -> TypeRole {
-        self.call.method_class().unwrap_or(TypeRole::MethodFunction)
+    pub(super) fn runtime_class(self) -> CoreType {
+        self.call.method_class().unwrap_or(CoreType::MethodFunction)
     }
 
     /// What the created method function looks each argument up by. A binary
@@ -788,7 +788,7 @@ impl Analysis {
             .map(|index| {
                 InferredType::upward_from_id(match keys.of(index) {
                     DispatchKey::Class => domain[index].clone(),
-                    DispatchKey::Itself => TypeRole::Type.object_name(),
+                    DispatchKey::Itself => CoreType::Type.object_name(),
                 })
             })
             .collect()
@@ -831,7 +831,7 @@ impl Analysis {
     ) -> Option<ObjectName> {
         let body = argument_lambda.body();
         let codomain = self.infer_expression_static_type(body, source, knowledge)?;
-        if codomain == TypeRole::Thing.object_name() {
+        if codomain == CoreType::Thing.object_name() {
             return None;
         }
         (self.binding_id_at(codomain.name(), position)

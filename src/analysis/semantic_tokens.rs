@@ -193,7 +193,7 @@ where
         let denotes_symbol = self.analysis.get_binding_at(name, range.start).is_none()
             && knowledge
                 .get_record(&ObjectName::new(name))
-                .is_none_or(|record| record.class == TypeRole::Symbol.object_name());
+                .is_none_or(|record| record.class == CoreType::Symbol.object_name());
         if denotes_symbol {
             self.register_role(key, role);
         }
@@ -342,7 +342,7 @@ where
             session
                 .infer(left, scope)
                 .single()
-                .is_some_and(|base| knowledge.has_type_role(base, TypeRole::Ring))
+                .is_some_and(|base| knowledge.descends_from(base, CoreType::Ring))
         } else {
             false
         };

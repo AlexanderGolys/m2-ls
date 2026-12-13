@@ -18,8 +18,8 @@ use crate::node_metadata::SyntaxSnapshot;
 use crate::object_registry::{ObjectKnowledge, ObjectName, OperatorForm};
 use crate::source::SourceNavigation;
 use crate::typesystem::{
-    InferredType, LiteralOption, PositionedTypeKnowledge, SubtypeEvidence, Type, TypeKnowledge,
-    TypeRole,
+    CoreType, InferredType, LiteralOption, PositionedTypeKnowledge, SubtypeEvidence, Type,
+    TypeKnowledge,
 };
 
 use super::syntax::{InfixSyntax, MethodConstructor};
@@ -80,7 +80,7 @@ where
             cache: RefCell::new(HashMap::new()),
             values: RefCell::new(HashMap::new()),
             outputs: RefCell::new(OutputHistory::new(InferredType::exact_from_id(
-                TypeRole::Symbol.object_name(),
+                CoreType::Symbol.object_name(),
             ))),
         }
     }
@@ -199,7 +199,7 @@ where
         let scope = self.checker.find_scope_at(position).unwrap_or(0);
         let value = cell.elems.infer(&self.context(scope));
         let knowledge = self.checker.knowledge_at(position);
-        let nothing = TypeRole::Nothing.object_name();
+        let nothing = CoreType::Nothing.object_name();
         let may_be_null = value.possibility_by(&nothing, |candidate, bound| {
             self.checker
                 .subtype_evidence(candidate, bound, position, &knowledge)
@@ -289,7 +289,7 @@ where
                 }
             }
             facts.argument_types.push(argument.map_or_else(
-                || self.exact(argument_owner, TypeRole::Nothing),
+                || self.exact(argument_owner, CoreType::Nothing),
                 |value| self.expression(value),
             ));
             facts
@@ -385,7 +385,7 @@ where
         let head = self.expression(callable);
         if head
             .single()
-            .is_some_and(|class| knowledge.has_type_role(class, TypeRole::Function))
+            .is_some_and(|class| knowledge.descends_from(class, CoreType::Function))
         {
             return name
                 .and_then(|name| {
@@ -409,17 +409,17 @@ where
                 .unwrap_or_else(InferredType::unknown);
         }
         if let (Some(name), Some(class)) = (name, head.single()) {
-            let constructs_instance = [TypeRole::SelfInitializingType, TypeRole::WrapperType]
+            let constructs_instance = [CoreType::SelfInitializingType, CoreType::WrapperType]
                 .into_iter()
                 .any(|role| checker.is_subtype(class, &role.object_name(), position, &knowledge));
             let constructs_list = checker.is_subtype(
                 class,
-                &TypeRole::HeaderType.object_name(),
+                &CoreType::HeaderType.object_name(),
                 position,
                 &knowledge,
             ) && self.expression(argument).single().is_some_and(
                 |argument_class| {
-                    [TypeRole::List, TypeRole::Sequence]
+                    [CoreType::List, CoreType::Sequence]
                         .into_iter()
                         .any(|role| {
                             checker.is_subtype(
@@ -488,7 +488,7 @@ where
     fn expression(&self, expression: &'ast Expr) -> InferredType {
         self.session.infer(expression, self.scope)
     }
-    fn exact(&self, syntax: &dyn Spanned, class: TypeRole) -> InferredType {
+    fn exact(&self, syntax: &dyn Spanned, class: CoreType) -> InferredType {
         self.named_class(syntax, class.object_name().name())
     }
     fn named_class(&self, syntax: &dyn Spanned, name: &str) -> InferredType {
@@ -527,9 +527,9 @@ where
         // whose class is unknown, such as a global another file assigns
         // `join(…)`: it is some `Thing`, never exactly `Thing`.
         knowledge.get_record(&ObjectName::new(name)).map_or_else(
-            || self.exact(symbol, TypeRole::Symbol),
+            || self.exact(symbol, CoreType::Symbol),
             |record| {
-                if record.class == TypeRole::Thing.object_name() {
+                if record.class == CoreType::Thing.object_name() {
                     return InferredType::unknown();
                 }
                 record
@@ -571,7 +571,7 @@ where
             },
             &[
                 self.expression(&field.base),
-                self.exact(&field.member, TypeRole::Symbol),
+                self.exact(&field.member, CoreType::Symbol),
             ],
             &[],
             position,
@@ -604,7 +604,7 @@ where
         if operator.is_comparison() {
             checker
                 .resolved_dispatch_codomain(&knowledge, &operator, &arguments, &[], position)
-                .unwrap_or_else(|| self.exact(syntax, TypeRole::Boolean))
+                .unwrap_or_else(|| self.exact(syntax, CoreType::Boolean))
         } else {
             checker.dispatch_codomain(&knowledge, &operator, &arguments, &[], position)
         }

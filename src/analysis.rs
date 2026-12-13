@@ -57,8 +57,8 @@ use crate::source::{ByteRange, SourceNavigation, SyntaxSource};
 use crate::string_literal::LiteralSource;
 use crate::syntax::ExpressionSyntax;
 use crate::typesystem::{
-    InferredType, LiteralOption, PositionedTypeKnowledge, SubtypeEvidence, Type, TypeKnowledge,
-    TypeRole,
+    CoreType, InferredType, LiteralOption, PositionedTypeKnowledge, SubtypeEvidence, Type,
+    TypeKnowledge,
 };
 use crate::util::TextRangeExt;
 use first_pass::{walk, BindingEffect, BindingFact, ScopeTree};
@@ -216,9 +216,9 @@ pub struct DispatchKeys {
 impl DispatchKey {
     /// The key a `Dispatch` entry naming `class` declares: `Thing` or `Type`.
     pub fn declared_by(class: &str) -> Option<Self> {
-        if class == TypeRole::Thing.object_name().name() {
+        if class == CoreType::Thing.object_name().name() {
             Some(Self::Class)
-        } else if class == TypeRole::Type.object_name().name() {
+        } else if class == CoreType::Type.object_name().name() {
             Some(Self::Itself)
         } else {
             None
@@ -400,12 +400,12 @@ impl MethodOptions {
         class: &ObjectName,
         knowledge: &(impl TypeKnowledge + ?Sized),
     ) -> Option<Self> {
-        if knowledge.has_type_role(class, TypeRole::MethodFunctionWithOptions) {
+        if knowledge.descends_from(class, CoreType::MethodFunctionWithOptions) {
             Some(Self::TableOrForwarded)
-        } else if knowledge.has_type_role(class, TypeRole::MethodFunction) {
+        } else if knowledge.descends_from(class, CoreType::MethodFunction) {
             Some(Self::Absent)
-        } else if knowledge.has_type_role(class, TypeRole::MethodFunctionSingle)
-            || knowledge.has_type_role(class, TypeRole::MethodFunctionBinary)
+        } else if knowledge.descends_from(class, CoreType::MethodFunctionSingle)
+            || knowledge.descends_from(class, CoreType::MethodFunctionBinary)
         {
             Some(Self::Unrecorded)
         } else {
@@ -579,7 +579,7 @@ pub struct FunctionInfo {
     /// Fixed or variadic argument shape known for the function.
     pub dispatch: Option<Dispatch>,
     /// Recognized runtime class controlling callable behavior.
-    runtime_class: Option<TypeRole>,
+    runtime_class: Option<CoreType>,
     /// What a method function looks each argument up by.
     pub dispatch_keys: DispatchKeys,
     /// Catalog callable whose behavior this source value follows.
@@ -604,7 +604,7 @@ impl FunctionInfo {
     /// Whether this node is a `Binary => true` method function, which folds
     /// a call of three or more arguments pairwise.
     pub fn is_binary_method(&self) -> bool {
-        self.runtime_class == Some(TypeRole::MethodFunctionBinary)
+        self.runtime_class == Some(CoreType::MethodFunctionBinary)
     }
 }
 
@@ -1543,19 +1543,21 @@ impl Analysis {
         name: &str,
         position: Position,
         knowledge: &(impl TypeKnowledge + ?Sized),
-    ) -> Option<TypeRole> {
-        const SHAPING: [TypeRole; 2] = [
-            TypeRole::MethodFunctionSingle,
-            TypeRole::MethodFunctionBinary,
+    ) -> Option<CoreType> {
+        const SHAPING: [CoreType; 2] = [
+            CoreType::MethodFunctionSingle,
+            CoreType::MethodFunctionBinary,
         ];
         let shaping = |class: &ObjectName| {
             SHAPING
                 .into_iter()
-                .find(|role| knowledge.has_type_role(class, *role))
+                .find(|ancestor| knowledge.descends_from(class, *ancestor))
         };
         match self.get_binding_at(name, position) {
             Some(binding) => match self.function_for_binding(binding) {
-                Some(function) => function.runtime_class.filter(|role| SHAPING.contains(role)),
+                Some(function) => function
+                    .runtime_class
+                    .filter(|class| SHAPING.contains(class)),
                 None => binding
                     .state
                     .inferred_type
@@ -1592,7 +1594,7 @@ impl Analysis {
                     CallableHeadKind::Unknown,
                     |type_name| match MethodOptions::of_runtime_class(type_name, knowledge) {
                         Some(options) => CallableHeadKind::MethodFunction(options),
-                        None if knowledge.has_type_role(type_name, TypeRole::Function) => {
+                        None if knowledge.descends_from(type_name, CoreType::Function) => {
                             CallableHeadKind::PlainFunction
                         }
                         None => CallableHeadKind::Unknown,

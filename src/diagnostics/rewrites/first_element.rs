@@ -9,7 +9,7 @@ use m2_syn::{Spanned, Token};
 use crate::analysis::Analysis;
 use crate::object_registry::ObjectRegistry;
 use crate::source::{SourceNavigation, SyntaxSource};
-use crate::typesystem::{TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, TypeKnowledge};
 
 /// `x#0`, the element `first x` names. `first` agrees with `#0` on strings,
 /// nets, lists and sequences, while a hash table's `h#0` looks up the key
@@ -76,7 +76,7 @@ impl<'ast> FirstElement<'ast> {
         Self::is_standard_function(expression, analysis, source, registry)
             && !analysis
                 .infer_expression_static_type(self.subject, source, &knowledge)
-                .is_some_and(|ty| knowledge.has_type_role(&ty, TypeRole::HashTable))
+                .is_some_and(|ty| knowledge.descends_from(&ty, CoreType::HashTable))
     }
 
     /// The subjects `cell` indexes past their first element, by source text:

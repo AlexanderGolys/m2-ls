@@ -10,75 +10,16 @@ use crate::object_registry::{
     ObjectKnowledge, ObjectName, ObjectRegistry, ObjectRegistryView, TypeId,
 };
 
+/// The types `Core` defines, declared as their tree.
+mod core_type;
 /// Exact result types and upward-closed subtype families.
 mod type_range;
 
+pub use core_type::CoreType;
 pub use type_range::{Type, TypeRange};
 
 /// Possible result types inferred for a source expression.
 pub type InferredType = TypeRange;
-
-/// A runtime class whose identity gives a value special semantic behavior.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TypeRole {
-    /// Integer literals, represented by the runtime ZZ class.
-    Integer,
-    /// Floating-point literals, represented by the runtime RR class.
-    Real,
-    /// A closure created by a source lambda or function-dependent operator.
-    FunctionClosure,
-    /// A brace-delimited list value.
-    List,
-    /// A bracket-delimited array value.
-    Array,
-    /// An angle-bar-delimited collection value.
-    AngleBarList,
-    /// A sequence or packed group of values.
-    Sequence,
-    /// The result of a muted statement or absent branch value.
-    Nothing,
-    /// An option key/value pair.
-    Option,
-    /// The runtime Boolean class.
-    Boolean,
-    /// An ordinary callable name or its source expression.
-    Function,
-    /// The runtime classes of `method(...)` results. They are unrelated
-    /// siblings below `Function`, not subtypes of `MethodFunction`.
-    MethodFunction,
-    /// The runtime binary method-function class.
-    MethodFunctionBinary,
-    /// The runtime single-dispatch method-function class.
-    MethodFunctionSingle,
-    /// The runtime method-function class carrying an option table.
-    MethodFunctionWithOptions,
-    /// Documentation attached to a package declaration.
-    Package,
-    /// The runtime ring class and its subclasses.
-    Ring,
-    /// A string-valued selector or source literal.
-    String,
-    /// Resolve the symbol through its source binding and external knowledge.
-    Symbol,
-    /// The root runtime class containing every ordinary value.
-    Thing,
-    /// A runtime class identity or its catalog data.
-    Type,
-    /// Metaclass whose instances construct themselves through `new T from x`.
-    SelfInitializingType,
-    /// Metaclass whose instances wrap arbitrary values in lists.
-    WrapperType,
-    /// Metaclass whose instances construct lists from lists or sequences.
-    HeaderType,
-    /// The runtime class of visible list-like values.
-    VisibleList,
-    /// The runtime class of hash tables, which `new` requires its class and
-    /// parent to be.
-    HashTable,
-    /// The runtime class of hash tables a program may change, the only
-    /// values Macaulay2 installs methods into.
-    MutableHashTable,
-}
 
 /// Evidence available for one nominal subtype question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,41 +30,6 @@ pub enum SubtypeEvidence {
     Disproven,
     /// No narrower static result can be established.
     Unknown,
-}
-
-impl TypeRole {
-    /// Runtime class name associated with this semantic type role.
-    pub fn object_name(self) -> ObjectName {
-        ObjectName::new(match self {
-            Self::Integer => "ZZ",
-            Self::Real => "RR",
-            Self::FunctionClosure => "FunctionClosure",
-            Self::List => "List",
-            Self::Array => "Array",
-            Self::AngleBarList => "AngleBarList",
-            Self::Sequence => "Sequence",
-            Self::Nothing => "Nothing",
-            Self::Option => "Option",
-            Self::Boolean => "Boolean",
-            Self::Function => "Function",
-            Self::MethodFunction => "MethodFunction",
-            Self::MethodFunctionBinary => "MethodFunctionBinary",
-            Self::MethodFunctionSingle => "MethodFunctionSingle",
-            Self::MethodFunctionWithOptions => "MethodFunctionWithOptions",
-            Self::Package => "Package",
-            Self::Ring => "Ring",
-            Self::String => "String",
-            Self::Symbol => "Symbol",
-            Self::Thing => "Thing",
-            Self::Type => "Type",
-            Self::VisibleList => "VisibleList",
-            Self::SelfInitializingType => "SelfInitializingType",
-            Self::WrapperType => "WrapperType",
-            Self::HeaderType => "HeaderType",
-            Self::HashTable => "HashTable",
-            Self::MutableHashTable => "MutableHashTable",
-        })
-    }
 }
 
 /// One statically known option key and literal value at a call site.
@@ -167,14 +73,15 @@ pub trait TypeKnowledge: ObjectKnowledge + PositionedTypeKnowledge {
         self.subtype_evidence(child, parent) == SubtypeEvidence::Proven
     }
 
-    /// Whether a value's runtime class belongs to the specified semantic role.
-    fn has_type_role(&self, candidate: &ObjectName, role: TypeRole) -> bool {
-        self.type_role_evidence(candidate, role) == SubtypeEvidence::Proven
+    /// Whether the type `class` is proven to descend from the Core type
+    /// `ancestor`, so that its instances are instances of `ancestor`.
+    fn descends_from(&self, class: &ObjectName, ancestor: CoreType) -> bool {
+        self.descent_evidence(class, ancestor) == SubtypeEvidence::Proven
     }
 
-    /// Proof available for assigning a semantic runtime-class role to a type.
-    fn type_role_evidence(&self, candidate: &ObjectName, role: TypeRole) -> SubtypeEvidence {
-        self.subtype_evidence(candidate, &role.object_name())
+    /// What is known of whether the type `class` descends from `ancestor`.
+    fn descent_evidence(&self, class: &ObjectName, ancestor: CoreType) -> SubtypeEvidence {
+        self.subtype_evidence(class, &ancestor.object_name())
     }
 }
 

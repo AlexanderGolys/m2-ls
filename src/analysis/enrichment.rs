@@ -100,14 +100,14 @@ impl Analysis {
         let presentation_kind = if matches!(value, Expr::Function(_))
             || declaration.is_some()
             || type_name
-                .is_some_and(|type_name| knowledge.has_type_role(type_name, TypeRole::Function))
+                .is_some_and(|type_name| knowledge.descends_from(type_name, CoreType::Function))
         {
             SymbolKind::FUNCTION
         } else if type_name.is_some_and(|type_name| {
             parts.target.bytes(source).is_some_and(|target| {
                 TypeChecker::new(self, &knowledge).is_subtype(
                     type_name,
-                    &TypeRole::Type.object_name(),
+                    &CoreType::Type.object_name(),
                     source.position_for_byte(target.start),
                     &knowledge,
                 )
@@ -167,7 +167,7 @@ impl Analysis {
             if let AssignmentTarget::Operator(Expr::Binary(target)) = parts.target {
                 let value_type = type_name
                     .cloned()
-                    .unwrap_or_else(|| TypeRole::Thing.object_name());
+                    .unwrap_or_else(|| CoreType::Thing.object_name());
                 self.register_indexed_assignment(target, value_type, source);
             }
         }
@@ -311,7 +311,7 @@ impl Analysis {
             binding_state.state,
             BindingEnrichment {
                 presentation_kind: SymbolKind::NAMESPACE,
-                inferred_type: Some(InferredType::exact_from_id(TypeRole::Package.object_name())),
+                inferred_type: Some(InferredType::exact_from_id(CoreType::Package.object_name())),
                 object_id: None,
                 indexed_element_type: None,
                 parent_type: None,
@@ -355,7 +355,7 @@ impl Analysis {
         let type_name = type_name.filter(|type_name| {
             TypeChecker::new(self, knowledge).is_subtype(
                 type_name,
-                &TypeRole::Type.object_name(),
+                &CoreType::Type.object_name(),
                 position,
                 knowledge,
             )
@@ -467,11 +467,11 @@ impl Analysis {
             installations: Vec::new(),
             dispatch: None,
             runtime_class: [
-                TypeRole::MethodFunctionSingle,
-                TypeRole::MethodFunctionBinary,
+                CoreType::MethodFunctionSingle,
+                CoreType::MethodFunctionBinary,
             ]
             .into_iter()
-            .find(|role| knowledge.has_type_role(&record.class, *role)),
+            .find(|ancestor| knowledge.descends_from(&record.class, *ancestor)),
             dispatch_keys: DispatchKeys::default(),
             indexed_callable: Some(record.name.clone()),
             kind: match callable.kind {

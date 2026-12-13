@@ -16,64 +16,9 @@
 
 use std::fmt::{Display, Formatter, Result};
 
-use m2_syn::Token;
-use strum::EnumString;
-
 use crate::object_registry::ObjectName;
-
-/// A class whose values the interpreter represents natively, so that it can
-/// compute some operations on them without looking up a method.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
-pub enum NativeClass {
-    /// Machine-independent integers, `ZZ`.
-    #[strum(serialize = "ZZ")]
-    Integer,
-    /// Rational numbers, `QQ`.
-    #[strum(serialize = "QQ")]
-    Rational,
-    /// Floating-point reals, `RR`.
-    #[strum(serialize = "RR")]
-    Real,
-    /// Real intervals, `RRi`.
-    #[strum(serialize = "RRi")]
-    RealInterval,
-    /// Floating-point complex numbers, `CC`.
-    #[strum(serialize = "CC")]
-    Complex,
-    /// Complex intervals, `CCi`.
-    #[strum(serialize = "CCi")]
-    ComplexInterval,
-    /// The two truth values.
-    Boolean,
-    /// Symbols.
-    Symbol,
-    /// Strings.
-    String,
-    /// Nets, the two-dimensional text blocks.
-    Net,
-    /// The class of `null`.
-    Nothing,
-}
-
-impl NativeClass {
-    /// The native class a domain type names, if it names one.
-    pub fn named(name: &ObjectName) -> Option<Self> {
-        name.name().parse().ok()
-    }
-
-    /// Whether this class is one of the six native number classes.
-    pub fn is_number(self) -> bool {
-        matches!(
-            self,
-            Self::Integer
-                | Self::Rational
-                | Self::Real
-                | Self::RealInterval
-                | Self::Complex
-                | Self::ComplexInterval
-        )
-    }
-}
+use crate::typesystem::CoreType::{self, Number};
+use m2_syn::Token;
 
 /// Why the interpreter never calls a method installed for some operands: what
 /// it evaluates itself instead.
@@ -95,10 +40,23 @@ pub enum NativeEvaluation {
 }
 
 impl NativeEvaluation {
+    /// The class the domain type `name` names when the interpreter represents
+    /// its values natively, so that it can compute some operations on them
+    /// without looking up a method.
+    pub fn native_class(name: &ObjectName) -> Option<CoreType> {
+        use CoreType::{Boolean, CCi, Net, Nothing, RRi, String, Symbol, CC, QQ, RR, ZZ};
+        CoreType::named(name.name()).filter(|class| {
+            matches!(
+                class,
+                ZZ | QQ | RR | RRi | CC | CCi | Boolean | Symbol | String | Net | Nothing
+            )
+        })
+    }
+
     /// What the interpreter evaluates itself for a binary installation, if
     /// `operator` on these operand classes is evaluated natively.
-    pub fn binary(operator: &str, left: NativeClass, right: NativeClass) -> Option<Self> {
-        use NativeClass::{Boolean, Integer, Nothing};
+    pub fn binary(operator: &str, left: CoreType, right: CoreType) -> Option<Self> {
+        use CoreType::{Boolean, Nothing, ZZ};
         match operator {
             <Token![+]>::SPELLING
             | <Token![-]>::SPELLING
@@ -106,13 +64,14 @@ impl NativeEvaluation {
             | <Token![/]>::SPELLING => Self::both_numbers(left, right),
             <Token![^]>::SPELLING => Self::mixed_numbers(left, right),
             <Token![/ /]>::SPELLING | <Token![..]>::SPELLING | <Token![..<]>::SPELLING => {
-                (left == Integer && right == Integer).then_some(Self::Integers)
+                (left == ZZ && right == ZZ).then_some(Self::Integers)
             }
             <Token![and]>::SPELLING | <Token![or]>::SPELLING => {
                 (left == Boolean && right == Boolean).then_some(Self::Booleans)
             }
             <Token![==]>::SPELLING => Self::mixed_numbers(left, right).or_else(|| {
-                (left == right && !left.is_number() && left != Nothing).then_some(Self::Text)
+                (left == right && !left.descends_from(Number) && left != Nothing)
+                    .then_some(Self::Text)
             }),
             <Token![?]>::SPELLING => Self::ordered_numbers(left, right)
                 .or_else(|| Self::comparable_text(left, right))
@@ -123,13 +82,13 @@ impl NativeEvaluation {
 
     /// What the interpreter evaluates itself for a one-type installation, if
     /// `operator` on this operand class is evaluated natively.
-    pub fn unary(operator: &str, operand: NativeClass) -> Option<Self> {
+    pub fn unary(operator: &str, operand: CoreType) -> Option<Self> {
         match operator {
             <Token![+]>::SPELLING | <Token![-]>::SPELLING => {
-                operand.is_number().then_some(Self::Numbers)
+                operand.descends_from(Number).then_some(Self::Numbers)
             }
-            <Token![not]>::SPELLING => (operand == NativeClass::Boolean).then_some(Self::Booleans),
-            <Token![??]>::SPELLING => (operand == NativeClass::Nothing).then_some(Self::Null),
+            <Token![not]>::SPELLING => (operand == CoreType::Boolean).then_some(Self::Booleans),
+            <Token![??]>::SPELLING => (operand == CoreType::Nothing).then_some(Self::Null),
             _ => None,
         }
     }
@@ -141,13 +100,13 @@ impl NativeEvaluation {
         if let [left, _] = domain {
             let comparison =
                 operator == <Token![==]>::SPELLING || operator == <Token![?]>::SPELLING;
-            if comparison && NativeClass::named(left) == Some(NativeClass::RealInterval) {
+            if comparison && Self::native_class(left) == Some(CoreType::RRi) {
                 return Some(Self::LeftInterval);
             }
         }
         let classes = domain
             .iter()
-            .map(NativeClass::named)
+            .map(Self::native_class)
             .collect::<Option<Vec<_>>>()?;
         match classes.as_slice() {
             [left, right] => Self::binary(operator, *left, *right),
@@ -157,24 +116,23 @@ impl NativeEvaluation {
     }
 
     /// Two native numbers.
-    fn both_numbers(left: NativeClass, right: NativeClass) -> Option<Self> {
-        (left.is_number() && right.is_number()).then_some(Self::Numbers)
+    fn both_numbers(left: CoreType, right: CoreType) -> Option<Self> {
+        (left.descends_from(Number) && right.descends_from(Number)).then_some(Self::Numbers)
     }
 
     /// Two native numbers, except a complex number against a real interval,
     /// which `^` and `==` leave to method lookup.
-    fn mixed_numbers(left: NativeClass, right: NativeClass) -> Option<Self> {
-        Self::both_numbers(left, right)
-            .filter(|_| (left, right) != (NativeClass::Complex, NativeClass::RealInterval))
+    fn mixed_numbers(left: CoreType, right: CoreType) -> Option<Self> {
+        Self::both_numbers(left, right).filter(|_| (left, right) != (CoreType::CC, CoreType::RRi))
     }
 
     /// Two native numbers that `?` orders itself: nothing is ordered against a
     /// complex interval, and a complex number only against exact or real ones.
-    fn ordered_numbers(left: NativeClass, right: NativeClass) -> Option<Self> {
-        use NativeClass::{Complex, ComplexInterval, Integer, Rational, Real, RealInterval};
+    fn ordered_numbers(left: CoreType, right: CoreType) -> Option<Self> {
+        use CoreType::{CCi, RRi, CC, QQ, RR, ZZ};
         let ordered = match left {
-            Integer | Rational | Real => right.is_number() && right != ComplexInterval,
-            Complex => right.is_number() && !matches!(right, RealInterval | ComplexInterval),
+            ZZ | QQ | RR => right.descends_from(Number) && right != CCi,
+            CC => right.descends_from(Number) && !matches!(right, RRi | CCi),
             _ => false,
         };
         ordered.then_some(Self::Numbers)
@@ -182,8 +140,8 @@ impl NativeEvaluation {
 
     /// Strings and nets, which `?` orders against each other, and symbols,
     /// which it orders against symbols.
-    fn comparable_text(left: NativeClass, right: NativeClass) -> Option<Self> {
-        use NativeClass::{Net, String, Symbol};
+    fn comparable_text(left: CoreType, right: CoreType) -> Option<Self> {
+        use CoreType::{Net, String, Symbol};
         let ordered = match left {
             String | Net => matches!(right, String | Net),
             Symbol => right == Symbol,
@@ -234,7 +192,7 @@ impl Display for NativeEvaluation {
 mod tests {
     use std::collections::HashSet;
 
-    use super::{NativeClass, NativeEvaluation};
+    use super::NativeEvaluation;
     use crate::object_registry::ObjectName;
     use m2_syn::Token;
 
@@ -314,7 +272,10 @@ mod tests {
     /// stay quiet.
     #[test]
     fn only_native_classes_are_ever_ignored() {
-        assert_eq!(NativeClass::named(&ObjectName::new("List")), None);
+        assert_eq!(
+            NativeEvaluation::native_class(&ObjectName::new("List")),
+            None
+        );
         assert!(!is_ignored("+", &["ZZ", "Polynomial"]));
         assert!(!is_ignored("+", &["Number", "Number"]));
         assert!(is_ignored("+", &["ZZ", "CC"]));

@@ -16,7 +16,7 @@ use crate::diagnostics::catalog;
 use crate::object_registry::ObjectRegistryView;
 use crate::source::SourceNavigation;
 use crate::syntax::{AssignmentSyntax, ExpressionSyntax};
-use crate::typesystem::TypeRole;
+use crate::typesystem::CoreType;
 
 impl<'a> ExpressionChecks<'a, '_> {
     /// Spawns for each domain of the installation `assignment` that is
@@ -35,11 +35,11 @@ impl<'a> ExpressionChecks<'a, '_> {
         };
         let checker = TypeChecker::new(self.context.analysis, knowledge);
         let [Some(types), Some(tables), Some(sequences)] = [
-            TypeRole::Type,
-            TypeRole::MutableHashTable,
-            TypeRole::Sequence,
+            CoreType::Type,
+            CoreType::MutableHashTable,
+            CoreType::Sequence,
         ]
-        .map(|role| checker.resolve_type_at(&role.object_name(), position, knowledge)) else {
+        .map(|class| checker.resolve_type_at(&class.object_name(), position, knowledge)) else {
             return;
         };
         let lone = domains.len() == 1;

@@ -35,7 +35,7 @@ use crate::syntax::{
     AssignmentOperator, AssignmentSyntax, AssignmentTarget, BoundSymbols, Destructuring,
     ExpressionSyntax, LambdaSyntax,
 };
-use crate::typesystem::{InferredType, TypeRole};
+use crate::typesystem::{CoreType, InferredType};
 use crate::util::TextRangeExt;
 
 /// The type of `null`: Macaulay2 prints nothing for a cell of this value.
@@ -518,13 +518,18 @@ impl<'request, 'a> HintContext<'request, 'a> {
                 .and_then(InferredType::single)
                 .is_some_and(|metaclass| {
                     [
-                        TypeRole::WrapperType,
-                        TypeRole::HeaderType,
-                        TypeRole::SelfInitializingType,
+                        CoreType::WrapperType,
+                        CoreType::HeaderType,
+                        CoreType::SelfInitializingType,
                     ]
                     .into_iter()
-                    .any(|role| {
-                        analysis.is_subtype(metaclass, &role.object_name(), position, &knowledge)
+                    .any(|ancestor| {
+                        analysis.is_subtype(
+                            metaclass,
+                            &ancestor.object_name(),
+                            position,
+                            &knowledge,
+                        )
                     })
                 })
     }

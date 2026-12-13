@@ -37,7 +37,7 @@ use crate::syntax::{
     AssignmentOperator, AssignmentParts, AssignmentSyntax, AssignmentTarget, AssignmentTraversal,
     ControlSyntax, Destructuring, ExpressionSyntax, NewSyntax, PackedArguments,
 };
-use crate::typesystem::{InferredType, SubtypeEvidence, TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, InferredType, SubtypeEvidence, TypeKnowledge};
 
 /// The callable whose argument `protect` makes immutable.
 const PROTECT: &str = "protect";
@@ -382,7 +382,7 @@ impl<'a> ExpressionChecks<'a, '_> {
         if literal
             || inferred
                 .as_ref()
-                .is_some_and(|ty| ty == &TypeRole::Real.object_name())
+                .is_some_and(|ty| ty == &CoreType::RR.object_name())
         {
             self.spawn(&catalog::FLOAT_KEY, key, "Floating-point values must not be used as keys: approximate equality makes lookups unreliable".to_string());
         }
@@ -918,8 +918,8 @@ impl<'a> ExpressionChecks<'a, '_> {
         else {
             return;
         };
-        if value_type == TypeRole::Thing.object_name()
-            || knowledge.has_type_role(&value_type, TypeRole::VisibleList)
+        if value_type == CoreType::Thing.object_name()
+            || knowledge.descends_from(&value_type, CoreType::VisibleList)
         {
             return;
         }
@@ -1316,7 +1316,7 @@ impl<'a> ExpressionChecks<'a, '_> {
             Expr::While(node) => ("while", node.cond.as_ref()),
             _ => return,
         };
-        let Some(actual) = self.type_outside(condition, TypeRole::Boolean, knowledge) else {
+        let Some(actual) = self.type_outside(condition, CoreType::Boolean, knowledge) else {
             return;
         };
         self.spawn(
@@ -1340,7 +1340,7 @@ impl<'a> ExpressionChecks<'a, '_> {
             return;
         }
         for (slot, operand) in ["class", "parent"].into_iter().zip(node.class_and_parent()) {
-            let Some(actual) = self.type_outside(operand, TypeRole::HashTable, knowledge) else {
+            let Some(actual) = self.type_outside(operand, CoreType::HashTable, knowledge) else {
                 continue;
             };
             let reason = match self.unbound_symbol(operand, knowledge) {
@@ -1363,7 +1363,7 @@ impl<'a> ExpressionChecks<'a, '_> {
     fn type_outside(
         &self,
         expression: &'a Expr,
-        role: TypeRole,
+        role: CoreType,
         knowledge: &ObjectRegistryView<'_>,
     ) -> Option<String> {
         let position = self.context.source.position_for_syntax(expression)?;
@@ -1469,12 +1469,12 @@ impl<'a> ExpressionChecks<'a, '_> {
     /// Reports the options a `method(Binary => true, …)` declaration cannot
     /// honour: a `Dispatch` its pairwise fold replaces, and `Options`.
     fn binary_method_declaration(&mut self, call: &ExprBinary) {
-        if call.method_class() != Some(TypeRole::MethodFunctionBinary) {
+        if call.method_class() != Some(CoreType::MethodFunctionBinary) {
             return;
         }
         if let Some(dispatch) = call.method_option_entry(MethodDeclarationOption::Dispatch) {
             let message = if dispatch.value.symbol_name()
-                == Some(TypeRole::Type.object_name().name())
+                == Some(CoreType::Type.object_name().name())
             {
                 "With `Binary => true`, `Dispatch => Type` looks each argument up as a type \
                  itself rather than by its class, so a call passing anything but types finds no \
@@ -1524,7 +1524,7 @@ impl<'a> ExpressionChecks<'a, '_> {
         if !matches!(argument, Expr::Sequence(_))
             && analysis
                 .infer_expression_static_type(argument, self.context.source, knowledge)
-                .is_none_or(|class| knowledge.has_type_role(&class, TypeRole::Sequence))
+                .is_none_or(|class| knowledge.descends_from(&class, CoreType::Sequence))
         {
             return;
         }

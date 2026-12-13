@@ -645,7 +645,7 @@ impl RingSemantics {
         knowledge: &(impl TypeKnowledge + ?Sized),
     ) -> Option<ObjectName> {
         type_name
-            .is_some_and(|type_name| knowledge.has_type_role(type_name, TypeRole::Ring))
+            .is_some_and(|type_name| knowledge.descends_from(type_name, CoreType::Ring))
             .then(|| ObjectName::new("RingElement"))
     }
 
@@ -653,12 +653,12 @@ impl RingSemantics {
     /// a ring, or one of its upper bounds is a ring or lies above `Ring`, as
     /// the `Thing` of an expression inference could not type.
     pub fn may_be_ring(inferred: &InferredType, knowledge: &(impl TypeKnowledge + ?Sized)) -> bool {
-        let ring = TypeRole::Ring.object_name();
+        let ring = CoreType::Ring.object_name();
         inferred
             .exact_points()
-            .any(|point| knowledge.has_type_role(point, TypeRole::Ring))
+            .any(|point| knowledge.descends_from(point, CoreType::Ring))
             || inferred.upward_generators().any(|generator| {
-                knowledge.has_type_role(generator, TypeRole::Ring)
+                knowledge.descends_from(generator, CoreType::Ring)
                     || knowledge.is_subtype(&ring, generator)
             })
     }
@@ -735,7 +735,7 @@ impl Analysis {
             && TypeChecker::new(self, knowledge)
                 .infer_type(symbol, source, scope_idx)
                 .single()
-                .is_some_and(|class| *class == TypeRole::Symbol.object_name())
+                .is_some_and(|class| *class == CoreType::Symbol.object_name())
     }
 
     /// The variables a ring constructor spells out as plain symbols — `QQ[x, y]`
@@ -779,7 +779,7 @@ impl Analysis {
             .infer_type(call.left.as_ref(), source, scope_idx)
             .single()
             .is_some_and(|head_type| {
-                knowledge.has_type_role(head_type, TypeRole::Ring)
+                knowledge.descends_from(head_type, CoreType::Ring)
                     || knowledge.is_subtype(head_type, &ObjectName::new(INEXACT_FIELD_FAMILY))
             })
             .then_some(variables)
@@ -926,7 +926,7 @@ impl Analysis {
                 return None;
             };
             let ring = self.operand_type(access, right, source, knowledge)?;
-            return (knowledge.has_type_role(&ring, TypeRole::Ring)
+            return (knowledge.descends_from(&ring, CoreType::Ring)
                 || knowledge.is_subtype(&ring, &ObjectName::new(INEXACT_FIELD_FAMILY)))
             .then_some(SourceSemanticRole::RingLiteral);
         }

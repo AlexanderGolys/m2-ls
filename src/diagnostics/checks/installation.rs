@@ -13,7 +13,7 @@ use crate::analysis::{
 use crate::diagnostics::{catalog, Finding};
 use crate::macaulay2::Macaulay2Conventions;
 use crate::object_registry::{ObjectName, OperatorForm};
-use crate::typesystem::{TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, TypeKnowledge};
 
 /// The most types the calls of a method function look a method up for, by
 /// its runtime class.
@@ -86,7 +86,7 @@ fn predicate_result(context: &InstallationContext, sink: &mut DiagnosticSink) {
     let MethodHead::Function(name) = &installation.method.head else {
         return;
     };
-    let boolean = TypeRole::Boolean.object_name();
+    let boolean = CoreType::Boolean.object_name();
     let Some(codomain) = installation
         .method
         .codomain
@@ -211,7 +211,7 @@ fn method_lookup_arity(context: &InstallationContext, sink: &mut DiagnosticSink)
     ) else {
         return;
     };
-    let (looked_up, reason, fix) = if class == TypeRole::MethodFunctionBinary {
+    let (looked_up, reason, fix) = if class == CoreType::MethodFunctionBinary {
         (
             LookupArity::BINARY,
             format!(
@@ -259,7 +259,7 @@ fn left_arrow_install_without_effect(context: &InstallationContext) -> Option<St
     };
     context
         .knowledge
-        .has_type_role(target, TypeRole::Symbol)
+        .descends_from(target, CoreType::Symbol)
         .then(|| {
             format!(
                 "Installing a `<-` method on `{target}` has no effect: a symbol on the left of \

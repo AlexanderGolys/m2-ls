@@ -53,7 +53,7 @@ use crate::object_registry::{
 };
 use crate::settings::SemanticTokenSettings;
 use crate::source::DocumentSpan;
-use crate::typesystem::{TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, TypeKnowledge};
 use m2_syn::{LiteralKind, Token, TokenTree};
 use serde::Deserialize;
 use std::ops::{BitOr, BitOrAssign};
@@ -948,7 +948,7 @@ pub fn semantic_token_for_static_type_from_knowledge(
         || subtype_of("ScriptedFunctor")
     {
         M2SemanticTokenType::Function
-    } else if subtype_of(TypeRole::Boolean.object_name().name()) {
+    } else if subtype_of(CoreType::Boolean.object_name().name()) {
         M2SemanticTokenType::Boolean
     } else if subtype_of("File") {
         M2SemanticTokenType::Variable

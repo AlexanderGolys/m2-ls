@@ -4,7 +4,7 @@ use crate::analysis::{DispatchKey, MethodDeclarationOption, MethodOptions, Opera
 use crate::macaulay2::Macaulay2Conventions;
 use crate::object_registry::{ObjectName, OperatorForm};
 use crate::syntax::ExpressionSyntax;
-use crate::typesystem::TypeRole;
+use crate::typesystem::CoreType;
 use m2_syn::{nodes::*, Span, Spanned};
 
 /// The value produced by each generated assignment alternative.
@@ -49,7 +49,7 @@ pub trait MethodConstructor {
             == Some("true")
     }
     /// Runtime class when this call is a method constructor.
-    fn method_class(&self) -> Option<TypeRole>;
+    fn method_class(&self) -> Option<CoreType>;
 }
 impl MethodConstructor for ExprBinary {
     fn method_option_entry(&self, option: MethodDeclarationOption) -> Option<&ExprOption> {
@@ -65,22 +65,22 @@ impl MethodConstructor for ExprBinary {
             })
             .next_back()
     }
-    fn method_class(&self) -> Option<TypeRole> {
+    fn method_class(&self) -> Option<CoreType> {
         if self.left.symbol_name() != Some("method") {
             return None;
         }
         Some(if self.is_binary_method_constructor() {
-            TypeRole::MethodFunctionBinary
+            CoreType::MethodFunctionBinary
         } else if self
             .method_option(MethodDeclarationOption::Dispatch)
             .and_then(ExpressionSyntax::symbol_name)
             .is_some_and(|name| DispatchKey::declared_by(name).is_some())
         {
-            TypeRole::MethodFunctionSingle
+            CoreType::MethodFunctionSingle
         } else if self.method_options() != MethodOptions::Absent {
-            TypeRole::MethodFunctionWithOptions
+            CoreType::MethodFunctionWithOptions
         } else {
-            TypeRole::MethodFunction
+            CoreType::MethodFunction
         })
     }
 }

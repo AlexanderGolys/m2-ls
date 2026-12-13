@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::object_registry::{ObjectName, TypeId, TypeStore};
 
-use super::{SubtypeEvidence, TypeRole};
+use super::{CoreType, SubtypeEvidence};
 
 /// Shared textual identity used for resolved type ancestry comparisons.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -160,7 +160,7 @@ impl TypeRange {
     /// Whether the range says nothing about the value: it reaches up to
     /// `Thing`, which every value is.
     pub fn is_unknown(&self) -> bool {
-        let top = TypeRole::Thing.object_name();
+        let top = CoreType::Thing.object_name();
         self.generators
             .iter()
             .any(|generator| *generator.name() == top)

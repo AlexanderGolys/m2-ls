@@ -93,7 +93,7 @@ where
         let scope = self.checker.find_scope_at(range.start).unwrap_or(0);
         (self.infer)(expression, scope)
             .single()
-            .is_some_and(|class| *class == TypeRole::Symbol.object_name())
+            .is_some_and(|class| *class == CoreType::Symbol.object_name())
     }
 
     /// Ring value retained on the source binding named by this expression.
@@ -239,7 +239,7 @@ where
         (self.infer)(&application.left, self.scope)
             .single()
             .is_some_and(|class| {
-                knowledge.has_type_role(class, TypeRole::Ring)
+                knowledge.descends_from(class, CoreType::Ring)
                     || knowledge.is_subtype(class, &ObjectName::new(INEXACT_FIELD_FAMILY))
             })
             .then_some(variables)
@@ -280,7 +280,7 @@ where
         let inferred = (self.infer)(expression, self.scope);
         let variable_classes = VARIABLE_RING_CLASSES.map(ObjectName::new);
         let is_ring = |class: &ObjectName| {
-            knowledge.has_type_role(class, TypeRole::Ring)
+            knowledge.descends_from(class, CoreType::Ring)
                 || knowledge.is_subtype(class, &ObjectName::new(INEXACT_FIELD_FAMILY))
         };
         let mut exact = inferred.exact_points().peekable();
@@ -325,7 +325,7 @@ where
         }
         let left_type = (self.infer)(left, self.scope);
         let left_name = left_type.single()?;
-        if operator == "_" && left_name == &TypeRole::Symbol.object_name() {
+        if operator == "_" && left_name == &CoreType::Symbol.object_name() {
             return Some(InferredType::exact(INDEXED_VARIABLE));
         }
         if operator == "_"
@@ -345,7 +345,7 @@ where
             )
         {
             let ring = right.unparenthesized()?;
-            if knowledge.has_type_role((self.infer)(ring, self.scope).single()?, TypeRole::Ring) {
+            if knowledge.descends_from((self.infer)(ring, self.scope).single()?, CoreType::Ring) {
                 let element = self
                     .element_type(ring, self.scope, &mut HashSet::new())
                     .unwrap_or_else(|| ObjectName::new(ANONYMOUS_RING_ELEMENT));
@@ -379,12 +379,12 @@ where
             return Some(InferredType::exact(INDEXED_VARIABLE));
         }
         if operator == "/"
-            && knowledge.has_type_role(left_name, TypeRole::Ring)
+            && knowledge.descends_from(left_name, CoreType::Ring)
             && (self.infer)(right, self.scope).single()?.as_ref() == "ZZ"
         {
             return Some(InferredType::exact("QuotientRing"));
         }
-        if matches!(operator, "_" | "@@") && knowledge.has_type_role(left_name, TypeRole::Function)
+        if matches!(operator, "_" | "@@") && knowledge.descends_from(left_name, CoreType::Function)
         {
             return Some(InferredType::exact("FunctionClosure"));
         }
@@ -465,7 +465,7 @@ where
             };
             let knowledge = self.checker.knowledge_at(position);
             (self.infer)(operand, scope).single().is_some_and(|class| {
-                knowledge.has_type_role(class, TypeRole::Ring)
+                knowledge.descends_from(class, CoreType::Ring)
                     || knowledge.is_subtype(class, &ObjectName::new(INEXACT_FIELD_FAMILY))
             })
         })

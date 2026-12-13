@@ -24,7 +24,7 @@ use crate::syntax::{
     AssignmentSyntax, AssignmentTarget, BindingReferences, CursorSyntax, ExpressionSyntax,
     QuotedNames,
 };
-use crate::typesystem::{TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, TypeKnowledge};
 use m2_syn::nodes::{Expr, ExprAssign, Symbol};
 use m2_syn::visit::{self, Visit};
 use std::collections::HashMap;
@@ -780,9 +780,9 @@ impl DocumentSnapshot {
                     export.definition.name()
                 )),
                 export.definition.clone(),
-                TypeRole::Symbol.object_name(),
+                CoreType::Symbol.object_name(),
                 self.object_registry
-                    .resolve_type_id(&TypeRole::Symbol.object_name()),
+                    .resolve_type_id(&CoreType::Symbol.object_name()),
                 owner,
                 ObjectData::Plain,
             ),
@@ -932,7 +932,7 @@ impl DocumentSnapshot {
                     || knowledge
                         .get_record(&ObjectName::new(name))
                         .is_some_and(|record| {
-                            knowledge.has_type_role(&record.class, TypeRole::Package)
+                            knowledge.descends_from(&record.class, CoreType::Package)
                         })
             }
         };

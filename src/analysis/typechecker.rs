@@ -399,7 +399,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
             return Some(self.inferred_external_type(made, knowledge));
         }
         let callable_info = record.callable()?;
-        if knowledge.has_type_role(&record.class, TypeRole::MethodFunctionBinary)
+        if knowledge.descends_from(&record.class, CoreType::MethodFunctionBinary)
             && argument_types.len() > 2
         {
             // The catalog includes the generic Sequence wrapper without a
@@ -582,7 +582,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         );
         let binary = function.is_some_and(FunctionInfo::is_binary_method)
             || record.is_some_and(|record| {
-                knowledge.has_type_role(&record.class, TypeRole::MethodFunctionBinary)
+                knowledge.descends_from(&record.class, CoreType::MethodFunctionBinary)
             });
         if binary && arguments.len() > 2 {
             let sequence = [InferredType::exact("Sequence")];
@@ -643,7 +643,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         let function =
             self.local_function_at(call.left.symbol_name()?, scope, position, knowledge)?;
         let type_class =
-            self.resolve_type_at(&TypeRole::Type.object_name(), position, knowledge)?;
+            self.resolve_type_at(&CoreType::Type.object_name(), position, knowledge)?;
         self.call_facts(call, source, scope, knowledge)
             .argument_types
             .into_iter()
@@ -814,7 +814,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
                 .is_none()
                 && knowledge
                     .get_record(&ObjectName::new(symbol))
-                    .is_none_or(|record| record.class == TypeRole::Symbol.object_name());
+                    .is_none_or(|record| record.class == CoreType::Symbol.object_name());
             if evaluates_to_itself {
                 return (!spec
                     .possible_values
@@ -937,7 +937,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
     ) -> bool {
         if let Some(function) = self.local_function_at(name, scope_idx, position, knowledge) {
             return function.dispatch == Some(Dispatch::Variadic)
-                || function.runtime_class == Some(TypeRole::MethodFunctionSingle);
+                || function.runtime_class == Some(CoreType::MethodFunctionSingle);
         }
 
         knowledge

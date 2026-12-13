@@ -14,6 +14,10 @@
 //! assert_eq!(first, CatalogDigest::of(b"catalog bytes"));
 //! ```
 
+// `CoreType` is declared as the tree of Core's 143 types, which its macro
+// flattens one expansion per type.
+#![recursion_limit = "512"]
+
 use std::backtrace::Backtrace;
 use std::collections::{BTreeSet, HashMap};
 use std::env;

@@ -7,7 +7,7 @@ use crate::analysis::{Analysis, InfixSyntax};
 use crate::object_registry::ObjectRegistry;
 use crate::source::SyntaxSource;
 use crate::syntax::ExpressionSyntax;
-use crate::typesystem::{TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, TypeKnowledge};
 
 /// Name of the language's false value.
 const BOOLEAN_FALSE: &str = "false";
@@ -72,7 +72,7 @@ impl<'ast> BooleanComparison<'ast> {
             .is_none()
             && analysis
                 .infer_expression_static_type(self.subject, source, &knowledge)
-                .is_some_and(|ty| knowledge.has_type_role(&ty, TypeRole::Boolean))
+                .is_some_and(|ty| knowledge.descends_from(&ty, CoreType::Boolean))
     }
 
     /// Whether a parenthesized or bare symbol names `false` or `true`.

@@ -12,12 +12,12 @@ use crate::builtin_index::Record;
 use crate::diagnostics::{catalog, Finding};
 use crate::library_globals::LibraryGlobals;
 use crate::object_registry::ObjectRegistryView;
-use crate::typesystem::{SubtypeEvidence, TypeRole};
+use crate::typesystem::{CoreType, SubtypeEvidence};
 
 /// Classes recording only that a global holds no value of its own yet: `null`,
 /// as `lastMatch` before any match, or its own symbol, as `oo` before any
 /// output. They say nothing of what the global is meant to hold.
-const PLACEHOLDER_CLASSES: [TypeRole; 2] = [TypeRole::Nothing, TypeRole::Symbol];
+const PLACEHOLDER_CLASSES: [CoreType; 2] = [CoreType::Nothing, CoreType::Symbol];
 
 impl<'a> ExpressionChecks<'a, '_> {
     /// Spawns when `value`, assigned at `range` to the rebindable library
@@ -33,7 +33,7 @@ impl<'a> ExpressionChecks<'a, '_> {
         let name = &record.name;
         let class = &record.class;
         if PLACEHOLDER_CLASSES
-            .map(TypeRole::object_name)
+            .map(CoreType::object_name)
             .contains(class)
         {
             return;

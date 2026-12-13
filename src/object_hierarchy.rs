@@ -17,7 +17,7 @@ use crate::macaulay2::Macaulay2Conventions;
 use crate::object_registry::{
     ObjectId, ObjectKnowledge, ObjectName, ObjectRegistry, TypeData, TypeId, TypeStore,
 };
-use crate::typesystem::{TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, TypeKnowledge};
 
 /// Borrowed object relations combining a document's facts with its environment.
 /// Neither traversal nor subtype logic distinguishes where an object originated.
@@ -246,23 +246,23 @@ impl HierarchyObject {
                             .map(|object| ObjectName::new(&object.name))
                     })
             })
-            .unwrap_or_else(|| TypeRole::Thing.object_name());
-        let is_class = |roles: &[TypeRole]| {
-            roles
-                .iter()
-                .any(|role| registry.has_type_role(&class, *role) || class == role.object_name())
+            .unwrap_or_else(|| CoreType::Thing.object_name());
+        let is_class = |ancestors: &[CoreType]| {
+            ancestors.iter().any(|ancestor| {
+                registry.descends_from(&class, *ancestor) || class == ancestor.object_name()
+            })
         };
         let methods = [
-            TypeRole::MethodFunction,
-            TypeRole::MethodFunctionBinary,
-            TypeRole::MethodFunctionSingle,
-            TypeRole::MethodFunctionWithOptions,
+            CoreType::MethodFunction,
+            CoreType::MethodFunctionBinary,
+            CoreType::MethodFunctionSingle,
+            CoreType::MethodFunctionWithOptions,
         ];
         let data = if self.type_id.is_some() {
             ObjectData::Type(TypeData {
                 parent: self.parent_of.clone(),
             })
-        } else if is_class(&methods) || is_class(&[TypeRole::Function]) {
+        } else if is_class(&methods) || is_class(&[CoreType::Function]) {
             ObjectData::Callable(CallableInfo {
                 kind: if is_class(&methods) {
                     CallableKind::MethodFunction

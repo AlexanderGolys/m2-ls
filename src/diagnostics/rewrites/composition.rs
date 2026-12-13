@@ -7,7 +7,7 @@ use crate::analysis::Analysis;
 use crate::object_registry::ObjectRegistry;
 use crate::source::{SourceNavigation, SyntaxSource};
 use crate::syntax::ExpressionSyntax;
-use crate::typesystem::{TypeKnowledge, TypeRole};
+use crate::typesystem::{CoreType, TypeKnowledge};
 
 use super::first_element::FirstElement;
 use super::unary_call::UnarySymbolCall;
@@ -63,7 +63,7 @@ impl<'ast> MappingComposition<'ast> {
         let knowledge = registry.at(position);
         if analysis
             .infer_expression_static_type(self.collection, source, &knowledge)
-            .is_some_and(|ty| knowledge.has_type_role(&ty, TypeRole::Integer))
+            .is_some_and(|ty| knowledge.descends_from(&ty, CoreType::ZZ))
         {
             // `apply(n, f)` traverses `0 ..< n`; integers do not support `/ f`.
             return false;

@@ -7,7 +7,7 @@
 use m2_syn::{nodes::*, Spanned};
 
 use crate::object_registry::OperatorForm;
-use crate::typesystem::{InferredType, TypeRole};
+use crate::typesystem::{CoreType, InferredType};
 
 pub mod session;
 pub mod syntax;
@@ -20,7 +20,7 @@ pub trait InferenceContext<'ast> {
     /// Infers a typed operand in the current lexical scope.
     fn expression(&self, expression: &'ast Expr) -> InferredType;
     /// Resolves an exact runtime class at the supplied syntax position.
-    fn exact(&self, syntax: &dyn Spanned, class: TypeRole) -> InferredType;
+    fn exact(&self, syntax: &dyn Spanned, class: CoreType) -> InferredType;
     /// Resolves a class named explicitly by a new expression.
     fn named_class(&self, syntax: &dyn Spanned, name: &str) -> InferredType;
     /// Resolves a symbol through source bindings, output history, and the catalog.
@@ -60,13 +60,13 @@ macro_rules! exact_classes {
     ($($syntax:ty => $class:ident),+ $(,)?) => {$(
         impl InferType for $syntax {
             fn infer<'ast>(&'ast self, context: &dyn InferenceContext<'ast>) -> InferredType {
-                context.exact(self, TypeRole::$class)
+                context.exact(self, CoreType::$class)
             }
         }
     )+};
 }
 exact_classes! {
-    FloatLiteral => Real, IntegerLiteral => Integer,
+    FloatLiteral => RR, IntegerLiteral => ZZ,
     StringLiteral => String, RawStringLiteral => String,
     ExprList => List, ExprArray => Array, ExprAngleBar => AngleBarList, ExprSequence => Sequence,
     ExprFunction => FunctionClosure, ExprQuote => Symbol, ExprOption => Option,
@@ -114,15 +114,15 @@ impl InferType for Expr {
             Self::Quote(value) => value.infer(context),
             Self::New(value) => value.infer(context),
             Self::Break(value) => value.expr.as_deref().map_or_else(
-                || context.exact(value, TypeRole::Nothing),
+                || context.exact(value, CoreType::Nothing),
                 |expr| context.expression(expr),
             ),
             Self::Continue(value) => value.expr.as_deref().map_or_else(
-                || context.exact(value, TypeRole::Nothing),
+                || context.exact(value, CoreType::Nothing),
                 |expr| context.expression(expr),
             ),
             Self::Return(value) => value.expr.as_deref().map_or_else(
-                || context.exact(value, TypeRole::Nothing),
+                || context.exact(value, CoreType::Nothing),
                 |expr| context.expression(expr),
             ),
             Self::Debug(value) => value.infer(context),
@@ -137,7 +137,7 @@ impl InferType for Elements {
     fn infer<'ast>(&'ast self, context: &dyn InferenceContext<'ast>) -> InferredType {
         match self {
             Self::Single(expression) => context.expression(expression),
-            Self::Pack(_) => context.exact(self, TypeRole::Sequence),
+            Self::Pack(_) => context.exact(self, CoreType::Sequence),
         }
     }
 }
@@ -145,7 +145,7 @@ impl InferType for Elements {
 impl InferType for ExprParen {
     fn infer<'ast>(&'ast self, context: &dyn InferenceContext<'ast>) -> InferredType {
         self.expr.as_deref().map_or_else(
-            || context.exact(self, TypeRole::Nothing),
+            || context.exact(self, CoreType::Nothing),
             |value| context.expression(value),
         )
     }
@@ -167,7 +167,7 @@ impl InferType for ExprIf {
     fn infer<'ast>(&'ast self, context: &dyn InferenceContext<'ast>) -> InferredType {
         let yes = context.expression(&self.then_clause.expr);
         let no = self.else_clause.as_ref().map_or_else(
-            || context.exact(self, TypeRole::Nothing),
+            || context.exact(self, CoreType::Nothing),
             |clause| context.expression(&clause.expr),
         );
         context.join(self, yes, no)
@@ -185,7 +185,7 @@ impl InferType for ExprTry {
         // handler is checked independently rather than assumed to complete.
         let failure = match &self.fallback {
             Some(TryFallback::Else(clause)) => context.expression(&clause.expr),
-            _ => context.exact(self, TypeRole::Nothing),
+            _ => context.exact(self, CoreType::Nothing),
         };
         context.join(self, success, failure)
     }
@@ -196,9 +196,9 @@ impl InferType for ExprFor {
         context.exact(
             self,
             if self.body.list_clause.is_some() {
-                TypeRole::List
+                CoreType::List
             } else {
-                TypeRole::Nothing
+                CoreType::Nothing
             },
         )
     }

@@ -9,7 +9,7 @@ use crate::diagnostics::{catalog, Finding};
 use crate::node_metadata::ParsedCell;
 use crate::source::SourceNavigation;
 use crate::syntax::{AssignmentOperator, AssignmentSyntax, AssignmentTarget, ExpressionSyntax};
-use crate::typesystem::TypeRole;
+use crate::typesystem::CoreType;
 
 /// Constructor whose assignment creates a source-owned method function.
 const METHOD_CONSTRUCTOR: &str = "method";
@@ -53,7 +53,7 @@ impl PredicateDeclaration<'_, '_> {
                     format!(
                         "`{name}` is a predicate: define it as a method, \
                          `{name} = method(TypicalValue => {})`, and install its implementations",
-                        TypeRole::Boolean.object_name()
+                        CoreType::Boolean.object_name()
                     ),
                 ),
             );
@@ -74,7 +74,7 @@ impl PredicateDeclaration<'_, '_> {
         else {
             return;
         };
-        let boolean = TypeRole::Boolean.object_name();
+        let boolean = CoreType::Boolean.object_name();
         if function.is_method_function() && function.typical_value.as_ref() != Some(&boolean) {
             self.sink.spawn(
                 &catalog::PREDICATE_TYPICAL_VALUE,
