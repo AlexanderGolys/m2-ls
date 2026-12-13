@@ -7,7 +7,10 @@ use crate::diagnostics::{catalog, Finding};
 use crate::node_metadata::ParsedCell;
 use crate::source::SourceNavigation;
 
-/// Publishes a cell's parser and lexer failures before its semantic checks.
+/// Publishes a cell's parser and lexer failures before its semantic checks,
+/// each worded by its cause: `x = )` reads "Syntax error: unexpected closing
+/// delimiter". The analyzer has no grammar of its own, so every cause is
+/// the parser's.
 pub(super) fn spawn(
     cell: &ParsedCell,
     source: &(impl SourceNavigation + ?Sized),
@@ -26,10 +29,13 @@ pub(super) fn spawn(
         );
         return;
     }
-    for bytes in cell.error_ranges() {
+    for error in cell.syntax_errors() {
         sink.spawn(
             &catalog::SYNTAX_ERROR,
-            Finding::new(source.range_for_bytes(bytes), "Syntax error"),
+            Finding::new(
+                source.range_for_bytes(error.bytes),
+                format!("Syntax error: {}", error.cause),
+            ),
         );
     }
 }

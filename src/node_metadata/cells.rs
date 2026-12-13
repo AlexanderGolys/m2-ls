@@ -8,12 +8,24 @@ use m2_syn::{
     PrettyNode, PrettyTree, Source, Span, Spanned, Token,
 };
 use serde_json::json;
+use std::error::Error;
 use std::sync::Arc;
 use std::{iter, ops::Range};
 
 use super::{CallParentheses, UngroupedText};
 use crate::syntax::ExpressionSyntax;
 use crate::telemetry::Timing;
+
+/// One failure of a cell's lexer or parser, located in the document. In
+/// `x = )` it is the cause "unexpected closing delimiter" over the `)`; a
+/// failure the parser does not locate covers its whole cell.
+#[derive(Debug)]
+pub struct SyntaxError<'cell> {
+    /// What the lexer or parser rejected, worded by it.
+    pub cause: &'cell dyn Error,
+    /// The document bytes the failure covers.
+    pub bytes: Range<usize>,
+}
 
 /// A revision-specific location of an independently retained parse result.
 #[derive(Debug, Clone)]
@@ -80,14 +92,13 @@ impl ParsedCell {
         self.data.parse_error.as_ref()
     }
 
-    /// Document byte ranges reported by this cell's lexer and parser.
-    pub fn error_ranges(&self) -> Vec<Range<usize>> {
-        let mut spans = self
+    /// Every failure of this cell's lexer and parser, each with its cause.
+    pub fn syntax_errors(&self) -> impl Iterator<Item = SyntaxError<'_>> {
+        let lexical = self
             .lexer_diagnostics()
             .iter()
-            .filter_map(Spanned::try_span)
-            .collect::<Vec<_>>();
-        if let Some(error) = self.parse_error() {
+            .map(|error| (error as &dyn Error, error.try_span()));
+        let grammatical = self.parse_error().map(|error| {
             let span = match error {
                 NativeParseError::Lex(error) => error.try_span(),
                 NativeParseError::Tokenize(error) => error.try_span(),
@@ -98,13 +109,15 @@ impl ParsedCell {
                 | NativeParseError::InvalidLambdaArguments { span }
                 | NativeParseError::Unsupported { span, .. } => Some(span.clone()),
             };
-            spans.extend(span);
-        }
-        spans
-            .into_iter()
-            .filter_map(|span| span.range())
-            .map(|range| self.range.start + range.start..self.range.start + range.end)
-            .collect()
+            (error as &dyn Error, span)
+        });
+        lexical.chain(grammatical).map(|(cause, span)| SyntaxError {
+            cause,
+            bytes: span.and_then(|span| span.range()).map_or_else(
+                || self.document_range(),
+                |range| self.range.start + range.start..self.range.start + range.end,
+            ),
+        })
     }
 
     /// Unlocated source snapshots used by the cell's syntax and recovered trivia.
@@ -586,8 +599,11 @@ mod tests {
         assert_eq!(snapshot.cells().len(), 3);
         assert!(snapshot.cells()[1].syntax().is_none());
         assert_eq!(
-            snapshot.cells()[1].error_ranges().as_slice(),
-            std::slice::from_ref(&(10..11))
+            snapshot.cells()[1]
+                .syntax_errors()
+                .map(|error| error.bytes)
+                .collect::<Vec<_>>(),
+            vec![10..11]
         );
         assert!(snapshot.cells()[2].syntax().is_some());
     }

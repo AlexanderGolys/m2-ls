@@ -10,6 +10,12 @@
   diagnostics, such as a syntax error of a half-typed `method(`. Refresh
   and watcher registration requests now go out without waiting.
 
+- X01 `syntax-error` states its cause: `x = )` reads "Syntax error:
+  unexpected closing delimiter", `f = method(T` "Syntax error: unclosed
+  parenthesized expression: expected `)`, found end of input". A failure
+  the parser does not locate is reported over its whole cell instead of
+  dropped.
+
 - S03 `redundant-control-parentheses` reports a pair only when the cell
   parses the same without it, as the formatter's parentheses removal
   already did. `new T from (k => v)` is no longer flagged: without the
