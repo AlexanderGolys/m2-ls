@@ -113,7 +113,7 @@ next.
 | `S09` | `bound-option-key` | warning | an option key whose existing source binding is evaluated instead of supplying the name as a symbol; bound values are allowed |
 | `S10` | `constructor-typical-value` | hint | a source-owned constructor for a source-owned type missing that global typical value, or an installation annotating a result outside that type family |
 | `S11` | `null-return-guard` | hint | an unused `if x === null then return y` guard expressible as `x ?? return y` |
-| `S12` | `mapped-composition` | hint | `apply(rows, x -> f(g(x)))` expressible as `rows / f @@ g` |
+| `S12` | `mapped-composition` | hint | `apply(rows, x -> f(g(x)))` expressible as `rows / f @@ g`, and `apply(rows, x -> f x#0)` as `rows / f @@ first` |
 | `S13` | `redundant-boolean-comparison` | hint | a known Boolean strictly compared with `true` or `false` |
 | `S34` | `decided-boolean-operand` | hint | an `and` or `or` with an operand whose value the program decides, by a value or by a type: `instance(e, Expression) and f e` where `e` is an `Expression` |
 | `S15` | `simplifiable-try` | hint | a `try` with a repeated success value or redundant `null` fallback |
@@ -131,9 +131,10 @@ next.
 | `S25` | `prefer-augmented-assignment` | hint | `prefix = prefix \| "X"` expressible as `prefix \|= "X"`, for a symbol target and an operator with an augmented form |
 | `S26` | `constant-condition` | hint | an `if` or `while` condition with one value, as `if 2^10 > 1000` or, in a method on `ZZ`, `if instance(n, Number)`, so one branch never runs; a bare `true` or `false` is left alone |
 | `S27` | `redundant-method-codomain` | hint | an installation annotation repeats its method declaration’s `TypicalValue`; fix: remove the annotation and inherit the default |
-| `S28` | `composed-lambda` | hint | `x -> foo bar x` expressible as `foo @@ bar`, with named unary functions |
+| `S28` | `composed-lambda` | hint | `x -> foo bar x` expressible as `foo @@ bar`, with named unary functions; `x -> foo x#0` as `foo @@ first` |
 | `S29` | `prefer-for-loop` | hint | a local counter initialized before a `while`, incremented once per iteration, and unused outside the loop |
 | `S30` | `redundant-for-start` | hint | an explicit `from 0` clause, the default start of a numeric `for` loop |
+| `S35` | `prefer-first` | hint | `L#0` expressible as `first L`; a subject the same statement indexes further keeps its index, as in `(a, b) = (y#0, y#1)`, as do an assignment target and a hash table, whose `h#0` looks up the key `0` |
 | `D01` | `unknown-documentation-section` | error | a SimpleDoc keyword or `document` option that does not exist there |
 | `D02` | `malformed-documentation` | error | documentation SimpleDoc or `document` rejects: a repeated section, a multi-line headline, `Inputs` without `Usage`, … |
 | `D03` | `missing-documentation-key` | error | a documentation page without a `Key` |

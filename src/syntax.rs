@@ -444,6 +444,16 @@ impl<'ast> Destructuring<'ast> {
         self.0.collection_elements().unwrap_or_default()
     }
 
+    /// The targets at any nesting depth that are no patterns themselves, in
+    /// source order: `x#0` and `y` of `(x#0, [y]) = …`.
+    pub fn leaves(self) -> Vec<&'ast Expr> {
+        self.targets()
+            .into_iter()
+            .flatten()
+            .flat_map(|target| Self::of(target).map_or_else(|| vec![target], Self::leaves))
+            .collect()
+    }
+
     /// The symbols the pattern binds, at any nesting depth, in source order.
     pub fn bound_symbols(self) -> Vec<&'ast Symbol> {
         self.targets()

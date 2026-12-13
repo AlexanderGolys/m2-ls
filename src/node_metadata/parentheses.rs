@@ -27,7 +27,7 @@ use m2_syn::visit::{self, Visit};
 use m2_syn::{DelimiterValue, PrettyDetail, PrettyEdge, PrettyNode, PrettyNodeRole, PrettyTree};
 use m2_syn::{Span, Spanned};
 
-use super::{binary_strength, binding_precedence, ParsedCell, SyntaxSnapshot};
+use super::{OperandPosition, ParsedCell, SyntaxSnapshot};
 
 /// Whether redundant parentheses around a call's argument go too: `f(x)` as
 /// `f x`.
@@ -328,17 +328,13 @@ impl<'ast> Visit<'ast> for Groupings<'_> {
         let outer = node.op.spelling();
         // `(x op y) outer z` regroups unless `outer` stops `op`'s right
         // operand; `x outer (y op z)` unless `op` continues `outer`'s.
-        let grouped = |operand: &Expr, binds: &dyn Fn(&str) -> Option<bool>| {
+        let grouped = |operand: &Expr, position: OperandPosition| {
             matches!(operand, Expr::Paren(ExprParen { expr: Some(content), .. })
                 if matches!(content.as_ref(), Expr::Binary(inner)
-                    if binds(inner.op.spelling()) == Some(true)))
+                    if position.keeps_grouping(inner.op.spelling(), outer) == Some(true)))
         };
-        let left = grouped(&node.left, &|inner| {
-            Some(binary_strength(inner)? >= binding_precedence(outer)?)
-        });
-        let right = grouped(&node.right, &|inner| {
-            Some(binding_precedence(inner)? > binary_strength(outer)?)
-        });
+        let left = grouped(&node.left, OperandPosition::Left);
+        let right = grouped(&node.right, OperandPosition::Right);
         for (operand, tighter) in [(node.left.as_ref(), left), (node.right.as_ref(), right)] {
             if tighter {
                 self.tighter.insert(ptr::from_ref(operand));

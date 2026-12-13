@@ -21,10 +21,13 @@ use m2_syn::{Spanned, Token};
 
 use crate::analysis::{Analysis, InfixSyntax};
 use crate::diagnostics::{catalog, DiagnosticRule};
-use crate::node_metadata::binding_precedence;
+use crate::macaulay2::Macaulay2Conventions;
+use crate::node_metadata::{binding_precedence, OperandPosition};
 use crate::object_registry::ObjectRegistry;
 use crate::source::{ByteRange, SourceNavigation, SyntaxSource};
-use crate::syntax::{AssignmentSyntax, ClauseSyntax, ControlSyntax, ExpressionSyntax};
+use crate::syntax::{
+    AssignmentSyntax, ClauseSyntax, ControlSyntax, Destructuring, ExpressionSyntax,
+};
 
 mod assigned_branches;
 mod augmented_assignment;
@@ -32,6 +35,7 @@ mod boolean_comparison;
 mod composition;
 mod constructor_call;
 mod decided_operand;
+mod first_element;
 mod null_binding;
 mod unary_call;
 
@@ -39,6 +43,7 @@ use boolean_comparison::BooleanComparison;
 use composition::{LambdaComposition, MappingComposition};
 use constructor_call::ConstructorCall;
 use decided_operand::DecidedOperands;
+use first_element::FirstElement;
 use unary_call::UnarySymbolCall;
 
 /// What a rewrite site simplifies.
@@ -87,6 +92,8 @@ pub enum RewriteKind {
     IfCondition,
     /// Nested conditionals that flatten into an `else if` chain.
     ElseIfChain,
+    /// `x#0`, which `first x` names.
+    FirstElement,
 }
 
 impl RewriteKind {
@@ -135,6 +142,7 @@ impl RewriteKind {
             Self::CoalescedTry => &catalog::REDUNDANT_COALESCED_TRY,
             Self::IfCondition => &catalog::SIMPLIFIABLE_IF_CONDITION,
             Self::ElseIfChain => &catalog::FLATTENABLE_IF_CHAIN,
+            Self::FirstElement => &catalog::PREFER_FIRST,
         }
     }
 
@@ -185,8 +193,15 @@ pub struct RewriteSites<'ast, 'source, Source: ?Sized> {
     control_slots: Vec<(*const Expr, &'ast dyn Spanned)>,
     /// Expressions whose value nothing uses: a cell's or a statement's.
     discarded: HashSet<*const Expr>,
-    /// Conditionals an enclosing coalescence already rewrites.
+    /// Expressions an enclosing rewrite already rewrites: the conditional of
+    /// a coalescence, the `x#0` of a composition taking `first`.
     covered: HashSet<*const Expr>,
+    /// Expressions an assignment writes to: `x#0` of `x#0 = v` and of
+    /// `(x#0, y) = v`.
+    assigned: HashSet<*const Expr>,
+    /// Subjects the current cell indexes past their first element, whose
+    /// `#0` stays parallel to the other indices.
+    unpacked: HashSet<&'source str>,
     /// Sites found so far.
     sites: Vec<RewriteSite<'ast>>,
     /// Parent of the current expression, for grouping an operator replacement.
@@ -206,6 +221,8 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
             control_slots: Vec::new(),
             discarded: HashSet::new(),
             covered: HashSet::new(),
+            assigned: HashSet::new(),
+            unpacked: HashSet::new(),
             sites: Vec::new(),
             parent: None,
         };
@@ -248,6 +265,11 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
                     }
                     RewriteKind::MappingComposition => MappingComposition::of(site.expression)
                         .is_some_and(|mapping| mapping.is_applicable(analysis, source, knowledge)),
+                    RewriteKind::FirstElement => {
+                        FirstElement::of(site.expression).is_some_and(|first| {
+                            first.is_applicable(site.expression, analysis, source, knowledge)
+                        })
+                    }
                     RewriteKind::BooleanComparison => BooleanComparison::of(site.expression)
                         .is_some_and(|comparison| {
                             comparison.is_applicable(analysis, source, knowledge)
@@ -274,8 +296,15 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
                         if site.kind == RewriteKind::SelfInitializingConstructor {
                             site.kind = ConstructorCall::of(site.expression)?
                                 .kind(analysis, source, knowledge)?;
+                            true
+                        } else {
+                            LambdaComposition::of(site.expression)?.inner.is_applicable(
+                                site.expression,
+                                analysis,
+                                source,
+                                knowledge,
+                            )
                         }
-                        true
                     }
                     _ => true,
                 };
@@ -333,6 +362,21 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
 
     /// The rewrites of one expression, in the order diagnostics report them.
     fn rewrite(&mut self, expression: &'ast Expr) {
+        if let Expr::Assign(assignment) = expression {
+            let target = assignment
+                .left
+                .unparenthesized()
+                .unwrap_or(&assignment.left);
+            self.assigned.insert(ptr::from_ref(target));
+            self.assigned.extend(
+                Destructuring::of(target)
+                    .into_iter()
+                    .flat_map(Destructuring::leaves)
+                    .map(ptr::from_ref),
+            );
+        }
+        let replacement = self.first_element(expression);
+        self.push(RewriteKind::FirstElement, expression, None, replacement);
         let replacement = self.constructor_call(expression);
         self.push(
             RewriteKind::SelfInitializingConstructor,
@@ -485,43 +529,83 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
             self.text(construction.class).trim(),
             self.parenthesized_if(value, grouped)
         );
-        let nested = self.parent.is_some_and(|parent| {
-            matches!(
-                parent,
-                Expr::Binary(_) | Expr::Prefix(_) | Expr::Postfix(_) | Expr::Field(_)
-            )
-        });
-        Some(if nested {
-            format!("({replacement})")
-        } else {
-            replacement
-        })
+        Some(self.in_place(
+            expression,
+            replacement,
+            Macaulay2Conventions::APPLICATION_OPERATOR,
+        ))
     }
 
     /// Composition notation for a lambda passing its parameter through two
-    /// named unary functions. Parentheses protect the composition when the
-    /// lambda is an operand of an enclosing call or operator.
-    fn lambda_composition(&self, expression: &Expr) -> Option<String> {
-        let composition = LambdaComposition::of(expression)?;
+    /// named unary functions, or one taking its first element:
+    /// `x -> f x#0` is `f @@ first`. Parentheses protect the composition when
+    /// an enclosing operator would take its operand.
+    fn lambda_composition(&mut self, expression: &'ast Expr) -> Option<String> {
+        let composition = self.composition(LambdaComposition::of(expression)?)?;
+        Some(self.in_place(expression, composition, <Token![@@]>::SPELLING))
+    }
+
+    /// `f @@ g` for `composition`, its `x#0` covered by the rewrite.
+    fn composition(&mut self, composition: LambdaComposition<'ast>) -> Option<String> {
         if !composition.has_function_names() {
             return None;
         }
-        let replacement = format!(
+        if let Some(first_element) = composition.first_element {
+            self.covered.insert(ptr::from_ref(first_element));
+        }
+        Some(format!(
             "{} @@ {}",
             self.text(composition.outer).trim(),
-            self.text(composition.inner).trim()
-        );
-        let needs_parentheses = self.parent.is_some_and(|parent| {
-            matches!(
-                parent,
-                Expr::Binary(_) | Expr::Prefix(_) | Expr::Postfix(_) | Expr::Field(_)
+            composition.inner.text(self.source)
+        ))
+    }
+
+    /// `first x` for `x#0`, unless an assignment writes to it, its subject
+    /// is indexed elsewhere in the statement, or an enclosing composition
+    /// already takes `first`.
+    fn first_element(&self, expression: &Expr) -> Option<String> {
+        let first = FirstElement::of(expression)?;
+        let subject = self.text(first.subject).trim();
+        let kept = [&self.assigned, &self.covered]
+            .iter()
+            .any(|expressions| expressions.contains(&ptr::from_ref(expression)))
+            || self.unpacked.contains(subject);
+        (!kept).then(|| {
+            self.in_place(
+                expression,
+                format!("{} {subject}", FirstElement::FUNCTION),
+                Macaulay2Conventions::APPLICATION_OPERATOR,
             )
-        });
-        Some(if needs_parentheses {
+        })
+    }
+
+    /// `replacement` standing for `expression`, an operation spelled
+    /// `operator`, parenthesized where the enclosing operation would take an
+    /// operand from it: `first x` for `x#0` reads `a + first x` in
+    /// `a + x#0` but `(first x)^2` in `x#0^2`.
+    fn in_place(&self, expression: &Expr, replacement: String, operator: &str) -> String {
+        let enclosing = match self.parent {
+            Some(Expr::Binary(parent)) => Some((
+                if ptr::eq(parent.left.as_ref(), expression) {
+                    OperandPosition::Left
+                } else {
+                    OperandPosition::Right
+                },
+                parent.op.spelling(),
+            )),
+            Some(Expr::Postfix(parent)) => Some((OperandPosition::Left, parent.op.spelling())),
+            // `.?` binds as `.` does.
+            Some(Expr::Field(_)) => Some((OperandPosition::Left, <Token![.]>::SPELLING)),
+            Some(Expr::Prefix(parent)) => Some((OperandPosition::Prefixed, parent.op.spelling())),
+            _ => None,
+        };
+        if enclosing
+            .is_some_and(|(position, outer)| position.keeps_grouping(operator, outer) != Some(true))
+        {
             format!("({replacement})")
         } else {
             replacement
-        })
+        }
     }
 
     /// Partial application for `y -> f(x, y)`, with a fixed symbol argument.
@@ -583,26 +667,18 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
     /// Operator notation for mapping a callback made of two unary calls.
     /// Parentheses preserve an input expression's grouping and prevent an
     /// enclosing call or operator from capturing the replacement's `/`.
-    fn mapping_composition(&self, expression: &Expr) -> Option<String> {
+    fn mapping_composition(&mut self, expression: &'ast Expr) -> Option<String> {
         let mapping = MappingComposition::of(expression)?;
         let collection = mapping.collection;
         let grouped = collection.infix_operands().is_some()
             || starts_with_keyword(collection)
             || matches!(collection, Expr::Function(_));
         let replacement = format!(
-            "{} / {} @@ {}",
+            "{} / {}",
             self.parenthesized_if(collection, grouped),
-            self.text(mapping.outer).trim(),
-            self.text(mapping.inner).trim(),
+            self.composition(mapping.composition)?,
         );
-        let needs_parentheses = self.parent.is_some_and(|parent| {
-            !matches!(parent, Expr::Assign(_) | Expr::Function(_) | Expr::Paren(_))
-        });
-        Some(if needs_parentheses {
-            format!("({replacement})")
-        } else {
-            replacement
-        })
+        Some(self.in_place(expression, replacement, <Token![/]>::SPELLING))
     }
 
     /// The `??` form of a null test at `expression`:
@@ -1051,6 +1127,7 @@ impl<'ast, Source: SourceNavigation + ?Sized> Visit<'ast> for RewriteSites<'ast,
     }
 
     fn visit_cell(&mut self, cell: &'ast Cell) {
+        self.unpacked = FirstElement::unpacked_subjects(cell, self.source);
         if let Elements::Single(value) = &cell.elems {
             self.discarded.insert(ptr::from_ref(value.as_ref()));
         }

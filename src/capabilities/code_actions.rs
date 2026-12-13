@@ -188,6 +188,7 @@ fn rewrite_title(site: &RewriteSite<'_>) -> &'static str {
         RewriteKind::AugmentedAssignment => "Use augmented assignment",
         RewriteKind::IfCondition => "Simplify condition",
         RewriteKind::ElseIfChain => "Flatten nested if into else-if chain",
+        RewriteKind::FirstElement => "Use `first`",
     }
 }
 
@@ -604,6 +605,7 @@ impl<'a> CodeActionContext<'a, '_> {
             innermost(RewriteKind::TrySimplification, is_try),
             self.innermost_site(RewriteKind::CoalescedTry),
             self.innermost_site(RewriteKind::AugmentedAssignment),
+            self.innermost_site(RewriteKind::FirstElement),
             innermost(RewriteKind::IfCondition, is_if),
             else_if_chain,
         ]

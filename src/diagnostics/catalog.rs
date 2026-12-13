@@ -332,6 +332,20 @@ COMPOSED_LAMBDA {
         severity: HINT,
     }
 
+    /// The first element read by index, which `first` names. A subject
+    /// indexed past its first element in the same statement keeps the
+    /// index, parallel to the others, as does an assignment target or a
+    /// subject known to be a hash table, whose `h#0` looks up the key `0`.
+    ///
+    /// ```m2
+    /// head = L -> L#0 + 1
+    /// ```
+PREFER_FIRST {
+        code: "S35",
+        name: "prefer-first",
+        severity: HINT,
+    }
+
     /// A local integer counter immediately followed by a `while` loop that
     /// advances it by one. A `for` loop expresses the iteration directly.
     /// The index must be unused outside the loop, with no other writes,

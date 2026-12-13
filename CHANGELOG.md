@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- S35 `prefer-first` suggests `first L` for `L#0`. The index stays where
+  the same statement reads further elements of the subject, as in
+  `(a, b, c) = (y#0, y#1, y#2)`, where an assignment writes to it, and
+  where the subject is a hash table, whose `h#0` looks up the key `0`.
+  S28 and S12 take the first element too: `arr -> foo arr#0` is
+  `foo @@ first`, `apply(L, x -> f x#0)` is `L / f @@ first`.
+
+- Rewrites parenthesize their replacement only where the surrounding
+  operator would take an operand from it, by the parser's precedences:
+  `a + L#0` becomes `a + first L` and `L#0^2` `(first L)^2`, and a
+  composition or constructor call no longer gains parentheses as the
+  operand of an operator binding looser than it.
+
 - E33 `new-operand-not-hash-table`: the class and the `of` parent of `new`
   must be hash tables, which Macaulay2 checks when the line runs. One check
   covers both slots, so `new A of E from (name => ())` with `E` unbound is

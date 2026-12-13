@@ -678,6 +678,7 @@ impl<'a> ExpressionChecks<'a, '_> {
                     RewriteKind::DecidedOperand => {
                         "An operand here always has one value, so this is"
                     }
+                    RewriteKind::FirstElement => "Name the first element with",
                     kind if kind.is_simplification() => "This expression can be simplified to",
                     _ => return None,
                 };
