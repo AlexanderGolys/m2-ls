@@ -778,8 +778,8 @@ impl Backend {
         self.report_configured_init_file(&previous).await;
         self.sync_init_files(&previous_files).await;
         if self.restart_sessions().await {
-            let _ = refresh_if_changed(&self.inlay_hint_refresh, &self.client, true).await;
-            let _ = refresh_if_changed(&self.semantic_tokens_refresh, &self.client, true).await;
+            refresh_if_changed(&self.inlay_hint_refresh, &self.client, true);
+            refresh_if_changed(&self.semantic_tokens_refresh, &self.client, true);
         }
     }
 
@@ -876,39 +876,41 @@ impl Backend {
     }
 
     /// Ask the client to report changes to the configured init file
-    /// wherever it is: the `.m2` watcher covers only the workspace.
-    async fn watch_init_file(&self) {
+    /// wherever it is: the `.m2` watcher covers only the workspace. The
+    /// requests go out without awaiting the client, as in
+    /// [`WorkspaceRefresh`], because callers hold the workspace update lock.
+    fn watch_init_file(&self) {
         const METHOD: &str = "workspace/didChangeWatchedFiles";
         const ID: &str = "m2-ls-watch-init-file";
-        let _ = self
-            .client
-            .unregister_capability(vec![Unregistration {
+        let watchers = self.init_files.configured_location().map(|location| {
+            location
+                .paths()
+                .into_iter()
+                .filter_map(|path| {
+                    let base = Url::from_directory_path(path.parent()?).ok()?;
+                    let name = path.file_name()?.to_str()?;
+                    Some(serde_json::json!({"globPattern": {"baseUri": base, "pattern": name}}))
+                })
+                .collect::<Vec<_>>()
+        });
+        let client = self.client.clone();
+        task::spawn(async move {
+            let unregistration = Unregistration {
                 id: ID.to_string(),
                 method: METHOD.to_string(),
-            }])
-            .await;
-        let Some(location) = self.init_files.configured_location() else {
-            return;
-        };
-        let watchers = location
-            .paths()
-            .into_iter()
-            .filter_map(|path| {
-                let base = Url::from_directory_path(path.parent()?).ok()?;
-                let name = path.file_name()?.to_str()?;
-                Some(serde_json::json!({"globPattern": {"baseUri": base, "pattern": name}}))
-            })
-            .collect::<Vec<_>>();
-        let _ = self
-            .client
-            .register_capability(vec![Registration {
-                id: ID.to_string(),
-                method: METHOD.to_string(),
-                register_options: Some(serde_json::json!({
-                    "watchers": watchers
-                })),
-            }])
-            .await;
+            };
+            let _ = client.unregister_capability(vec![unregistration]).await;
+            let Some(watchers) = watchers else {
+                return;
+            };
+            let _ = client
+                .register_capability(vec![Registration {
+                    id: ID.to_string(),
+                    method: METHOD.to_string(),
+                    register_options: Some(serde_json::json!({ "watchers": watchers })),
+                }])
+                .await;
+        });
     }
 
     /// Publish the diagnostics of the open `document` at `uri` the settings
@@ -958,7 +960,7 @@ impl Backend {
         refresh_client: &(impl WorkspaceRefresh<InlayHintRefresh>
               + WorkspaceRefresh<SemanticTokensRefresh>
               + ?Sized),
-    ) -> Result<()> {
+    ) {
         let previous = self.settings.replace(settings.clone());
         telemetry::set_level(settings.logging.level);
         if previous.catalog != settings.catalog {
@@ -975,7 +977,7 @@ impl Backend {
             reanalyzed = self.imply_document_properties();
             if self.configure_init_file(&settings).await {
                 reanalyzed = true;
-                self.watch_init_file().await;
+                self.watch_init_file();
             }
         }
 
@@ -1008,19 +1010,16 @@ impl Backend {
             }
         }
 
-        let inlay_hints = refresh_if_changed(
+        refresh_if_changed(
             &self.inlay_hint_refresh,
             refresh_client,
             previous.inlay_hints != settings.inlay_hints || reanalyzed,
-        )
-        .await;
-        let semantic_tokens = refresh_if_changed(
+        );
+        refresh_if_changed(
             &self.semantic_tokens_refresh,
             refresh_client,
             previous.semantic_tokens != settings.semantic_tokens || reanalyzed,
-        )
-        .await;
-        inlay_hints.and(semantic_tokens)
+        );
     }
 
     /// Analyze a newly opened document, starting its session with the init file
@@ -1142,7 +1141,7 @@ impl Backend {
         })
         .await
         .expect("workspace indexing task panicked");
-        let _ = refresh_if_changed(&self.semantic_tokens_refresh, &self.client, true).await;
+        refresh_if_changed(&self.semantic_tokens_refresh, &self.client, true);
     }
 
     /// Reanalyzes open files against definitions supplied by their loaders and
@@ -1544,7 +1543,7 @@ impl LanguageServer for Backend {
                 })),
             }])
             .await;
-        self.watch_init_file().await;
+        self.watch_init_file();
 
         self.client
             .log_message(
@@ -1592,14 +1591,7 @@ impl LanguageServer for Backend {
         self.client_settings.replace(params.settings.clone());
         let parsed = self.project_configuration();
         self.report_setting_problems(&parsed.problems).await;
-        if let Err(error) = self.apply_settings(parsed.settings, &self.client).await {
-            self.client
-                .log_message(
-                    MessageType::WARNING,
-                    format!("Failed to refresh Macaulay2 inlay hints or semantic tokens: {error}"),
-                )
-                .await;
-        }
+        self.apply_settings(parsed.settings, &self.client).await;
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
@@ -1638,7 +1630,7 @@ impl LanguageServer for Backend {
             {
                 let parsed = self.project_configuration();
                 self.report_setting_problems(&parsed.problems).await;
-                let _ = self.apply_settings(parsed.settings, &self.client).await;
+                self.apply_settings(parsed.settings, &self.client).await;
                 continue;
             }
             match change.typ {
@@ -1677,11 +1669,11 @@ impl LanguageServer for Backend {
         }
         let parsed = self.project_configuration();
         self.report_setting_problems(&parsed.problems).await;
-        let _ = self.apply_settings(parsed.settings, &self.client).await;
+        self.apply_settings(parsed.settings, &self.client).await;
         // Relative initialization files belong to the first workspace folder,
         // and which init files are the user's project changed.
         if self.configure_init_file(&self.settings.snapshot()).await {
-            self.watch_init_file().await;
+            self.watch_init_file();
         }
         self.publish_init_files_diagnostics().await;
         if removed.is_empty() {

@@ -1,8 +1,7 @@
-use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tower_lsp::jsonrpc;
+use tokio::task;
 use tower_lsp::lsp_types::{ClientCapabilities, ResourceOperationKind};
 use tower_lsp::Client;
 
@@ -37,31 +36,31 @@ impl<C: ClientCapability> ClientSupport<C> {
             .store(C::supported_by(capabilities), Ordering::Relaxed);
     }
 
-    /// Whether this node is a supported.
+    /// Whether the client advertised this capability.
     pub fn is_supported(&self) -> bool {
         self.supported.load(Ordering::Relaxed)
     }
 }
 
-/// Requests a refresh only when the client supports the relevant feature.
+/// Asks the client to refresh a negotiated editor feature without waiting
+/// for its answer. The server asks while holding its workspace update lock,
+/// where awaiting the client deadlocks: once tower-lsp's queue of pending
+/// messages is full it stops reading input, the client's answer included.
 pub trait WorkspaceRefresh<C> {
-    /// Requests a workspace refresh of the negotiated editor feature.
-    fn refresh(&self) -> impl Future<Output = jsonrpc::Result<()>> + Send;
+    /// Sends the refresh request of the negotiated editor feature.
+    fn refresh(&self);
 }
 
 /// Requests a refresh when the feature settings changed and the client supports it.
-pub async fn refresh_if_changed<C>(
+pub fn refresh_if_changed<C>(
     support: &ClientSupport<C>,
     client: &(impl WorkspaceRefresh<C> + ?Sized),
     changed: bool,
-) -> jsonrpc::Result<()>
-where
+) where
     C: ClientCapability,
 {
     if changed && support.is_supported() {
-        client.refresh().await
-    } else {
-        Ok(())
+        client.refresh();
     }
 }
 
@@ -81,8 +80,9 @@ impl ClientCapability for InlayHintRefresh {
 }
 
 impl WorkspaceRefresh<InlayHintRefresh> for Client {
-    fn refresh(&self) -> impl Future<Output = jsonrpc::Result<()>> + Send {
-        self.inlay_hint_refresh()
+    fn refresh(&self) {
+        let client = self.clone();
+        task::spawn(async move { client.inlay_hint_refresh().await });
     }
 }
 
@@ -138,8 +138,9 @@ impl ClientCapability for SemanticTokensRefresh {
 }
 
 impl WorkspaceRefresh<SemanticTokensRefresh> for Client {
-    fn refresh(&self) -> impl Future<Output = jsonrpc::Result<()>> + Send {
-        self.semantic_tokens_refresh()
+    fn refresh(&self) {
+        let client = self.clone();
+        task::spawn(async move { client.semantic_tokens_refresh().await });
     }
 }
 
@@ -185,18 +186,17 @@ mod tests {
     }
 
     impl WorkspaceRefresh<InlayHintRefresh> for CountingRefresh {
-        fn refresh(&self) -> impl Future<Output = jsonrpc::Result<()>> + Send {
+        fn refresh(&self) {
             self.calls.fetch_add(1, Ordering::Relaxed);
-            std::future::ready(Ok(()))
         }
     }
 
-    #[tokio::test]
-    async fn refresh_requires_a_change_and_negotiated_support() {
+    #[test]
+    fn refresh_requires_a_change_and_negotiated_support() {
         let support = ClientSupport::<InlayHintRefresh>::default();
         let client = CountingRefresh::default();
 
-        refresh_if_changed(&support, &client, true).await.unwrap();
+        refresh_if_changed(&support, &client, true);
         assert_eq!(client.calls.load(Ordering::Relaxed), 0);
 
         support.negotiate(
@@ -209,10 +209,10 @@ mod tests {
             }))
             .unwrap(),
         );
-        refresh_if_changed(&support, &client, false).await.unwrap();
+        refresh_if_changed(&support, &client, false);
         assert_eq!(client.calls.load(Ordering::Relaxed), 0);
 
-        refresh_if_changed(&support, &client, true).await.unwrap();
+        refresh_if_changed(&support, &client, true);
         assert_eq!(client.calls.load(Ordering::Relaxed), 1);
     }
 

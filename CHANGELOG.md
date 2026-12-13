@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The server no longer stops answering while you type. Every edit asked
+  the editor to refresh semantic tokens and waited for its answer while
+  holding the update lock; once edits arrived faster than they were
+  analyzed, tower-lsp stopped reading input, that answer included, and
+  the server hung for good. The editor kept showing the last published
+  diagnostics, such as a syntax error of a half-typed `method(`. Refresh
+  and watcher registration requests now go out without waiting.
+
 - S03 `redundant-control-parentheses` reports a pair only when the cell
   parses the same without it, as the formatter's parentheses removal
   already did. `new T from (k => v)` is no longer flagged: without the
