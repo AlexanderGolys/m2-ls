@@ -95,6 +95,9 @@ next.
 | `E31` | `method-lookup-arity` | warning | an installation of more types than the method's calls look up: `f(ZZ, ZZ) := …` on `f = method(Dispatch => Thing)` or `Dispatch => Type`, which takes the one sequence `(a, b)`, or `f(ZZ, ZZ, ZZ) := …` on a `Binary => true` method, whose calls fold pairwise; declare `Dispatch` as a list, or install for two types |
 | `E32` | `dispatch-argument-not-type` | error | `h(1, 1)` with `h = method(Dispatch => {Type})`: an argument the method looks up by itself, rather than by its class, must be a type |
 | `E33` | `new-operand-not-hash-table` | error | a class or `of` parent of `new` known to be no hash table, which Macaulay2 refuses: `new 3`, `new Type of "s"`, or `new A of E` with `E` unbound, the symbol it spells |
+| `E34` | `unreachable-code` | warning | code after an expression that always leaves: `print n` in `(return n; print n)`, or anything after a `while true do …` holding no `break` |
+| `E35` | `abandoned-operation` | warning | an operation whose operand always leaves before its value is used: `total := return n`, `1 + error "no"` |
+| `E36` | `loop-never-repeats` | warning | a loop whose body always leaves on its first iteration: `for x in L do return x` |
 | `T01` | `parallel-assignment-type` | error | `(a, b) = 5` |
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |
@@ -103,7 +106,7 @@ next.
 | `T07` | `call-arity-mismatch` | warning | a fixed-parameter source lambda called with the wrong argument count; computed sequences of unknown length remain unchecked |
 | `T06` | `option-value-mismatch` | warning | an option value of none of the documented types, or a symbol outside the values the option accepts |
 | `S01` | `option-key-convention` | hint | an option name or unbound symbol value that does not use PascalCase in an option declaration or a call |
-| `S02` | `unused-binding` | warning | a local that is never read; names starting with `_` are exempt |
+| `S02` | `unused-binding` | warning | a local that is never read |
 | `S03` | `redundant-control-parentheses` | hint | parentheses the keyword already delimits: `if (n > 0) then`, but not `new T from (k => v)`, which without them is `(new T from k) => v` |
 | `S04` | `prefer-coalescence` | hint | a null test `??` says directly, including conditional chains assigning the same variable |
 | `S05` | `unnecessary-null-branch` | hint | an `if` with a removable `null` branch |
@@ -309,6 +312,35 @@ table#§variable|key§
 
 Use exact values or another stable identifier for keys. A floating-point value
 stored under a key is allowed, as in `hashTable {Weight => 1.5}`.
+
+## Code that never runs { #divergence }
+
+An expression *diverges* when it can never hand its value on: `return`,
+`break`, `continue` and `throw` always leave, a call of `error` or `exit`
+never comes back, and a loop without end never finishes. An `if` diverges
+when both branches do. Three diagnostics report what a diverging expression
+keeps from running.
+
+```m2
+f = n -> (
+    if n < 0 then error "negative" else return n;
+    print n;                 -- E34: never runs
+    )
+g = n -> (total := return n; total)      -- E35: the assignment never happens
+h = L -> for x in L do return x          -- E36: the loop never repeats
+```
+
+`E34` fades the statements after the diverging one. `E35` marks an operation
+waiting for a value that never arrives, which usually means a misplaced
+keyword, as in `message = (false, error "…")`. `E36` marks a loop whose body
+always leaves on the first iteration, unless a `continue` inside it starts
+another one. Each points at the expression that leaves.
+
+Only exits written in the code count. The fallback of a `try` stays reachable
+because anything may fail, `x or error "…"` is left alone because `or` may
+skip its right side, and `catch` and `trap` receive what they are for. A loop
+counts as endless when it is `while true` or a `for` without an upper bound
+or `when`, and no `break` is written anywhere inside it.
 
 ## Silencing a diagnostic { #suppression }
 

@@ -17,7 +17,9 @@ mod evaluation;
 mod first_pass;
 mod installation;
 
-pub use control_flow::{ControlTransfer, ControlTransferTarget, LoopStatement};
+pub use control_flow::{
+    Completions, ControlTransfer, ControlTransferTarget, CutOff, Divergence, LoopStatement,
+};
 pub use inference::syntax::{InfixSyntax, MethodConstructor, OperatorSyntax};
 pub use installation::MethodDeclarationOption;
 mod inference;

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Divergence is checked. An expression that always leaves, by `return`,
+  `break`, `continue`, `throw`, a call of `error` or `exit`, or a loop
+  without end, now reports what it keeps from running: E34
+  `unreachable-code` fades the statements after it, as `print n` in
+  `(return n; print n)`; E35 `abandoned-operation` marks the operation
+  waiting for its value, as `total := return n` or
+  `message = (false, error "…")`; E36 `loop-never-repeats` marks a loop
+  whose body always leaves on its first iteration, as
+  `for x in L do return x`. Conditional exits, `try` fallbacks, the right
+  side of `and`, `or` and `??`, and loops holding a `break` are left alone.
+
+- S02 `unused-binding` no longer documents an exemption for names starting
+  with `_`: Macaulay2 has no such names.
+
 - S35 `prefer-first` suggests `first L` for `L#0`. The index stays where
   the same statement reads further elements of the subject, as in
   `(a, b, c) = (y#0, y#1, y#2)`, where an assignment writes to it, and

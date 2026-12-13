@@ -75,9 +75,6 @@ fn unused_binding(context: &DocumentContext, sink: &mut DiagnosticSink) {
         .filter(|binding| !used_bindings.contains(&binding.binding_id))
     {
         let name = binding.name.name();
-        if name.starts_with('_') {
-            continue;
-        }
         let noun = if binding.state.presentation_kind == SymbolKind::FUNCTION {
             "function"
         } else {

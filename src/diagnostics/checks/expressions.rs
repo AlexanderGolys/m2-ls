@@ -14,6 +14,7 @@ use std::ptr;
 use m2_syn::nodes::{AssignOperator, Expr, ExprAssign, ExprBinary, ExprIf, Literal, Symbol};
 use m2_syn::visit::{self, Visit};
 use m2_syn::{Delimiter, DelimiterValue, Span, Spanned, Token};
+use tower_lsp::lsp_types::Range as TextRange;
 
 mod constant_values;
 mod installation_domains;
@@ -21,10 +22,10 @@ mod library_global_values;
 
 use super::{DiagnosticSink, LiveUpdate};
 use crate::analysis::{
-    Analysis, BindingId, CallOptionIssue, CallableHeadKind, ControlTransferTarget, Dispatch,
-    InferenceSession, InfixSyntax, MethodCodomainEdit, MethodConstructor, MethodDeclarationOption,
-    MethodHead, MethodOptionSlot, MethodOptions, Operator, OperatorSyntax, OptionDeclaration,
-    RingVariableError, TypeChecker,
+    Analysis, BindingId, CallOptionIssue, CallableHeadKind, Completions, ControlTransferTarget,
+    CutOff, Dispatch, Divergence, InferenceSession, InfixSyntax, MethodCodomainEdit,
+    MethodConstructor, MethodDeclarationOption, MethodHead, MethodOptionSlot, MethodOptions,
+    Operator, OperatorSyntax, OptionDeclaration, RingVariableError, TypeChecker,
 };
 use crate::diagnostics::rewrites::{RewriteKind, RewriteSite, RewriteSites};
 use crate::diagnostics::{catalog, DiagnosticRule, Finding};
@@ -53,6 +54,21 @@ const INSTANCE_DISPATCH_THRESHOLD: usize = 3;
 
 /// Collection classes whose fixed length can encode positional record fields.
 const RECORD_LIST_CLASSES: [&str; 3] = ["List", "BasicList", "VisibleList"];
+
+/// How an expression that always leaves in one way is said to: the phrase
+/// completing "always …" for each way of leaving.
+const LEAVING_PHRASES: [(Completions, &str); 6] = [
+    (Completions::RETURN, "returns from its function"),
+    (Completions::BREAK, "breaks out of its loop"),
+    (Completions::CONTINUE, "continues with the next iteration"),
+    (Completions::ERROR, "raises an error"),
+    (Completions::THROW, "throws"),
+    (Completions::EXIT, "exits Macaulay2"),
+];
+
+/// How an expression that leaves in no way at all is said to diverge: a loop
+/// without end.
+const ENDLESS_PHRASE: &str = "never finishes";
 
 /// What the expression occasion provides for every cell of one document.
 pub(super) struct ExpressionContext<'a> {
@@ -103,7 +119,8 @@ pub(super) fn spawn<'a>(
     // When the cell did not parse cleanly that structure is unknown, so a
     // missing target says the parse failed, not that the transfer is
     // misplaced.
-    let transfers = if cell.parse_error().is_none() && cell.lexer_diagnostics().is_empty() {
+    let structured = cell.parse_error().is_none() && cell.lexer_diagnostics().is_empty();
+    let transfers = if structured {
         context
             .analysis
             .control_transfers([syntax], context.source, context.knowledge)
@@ -113,6 +130,18 @@ pub(super) fn spawn<'a>(
     } else {
         HashMap::new()
     };
+    let mut divergences: HashMap<*const Expr, Vec<Divergence<'a>>> = HashMap::new();
+    if structured {
+        for divergence in context
+            .analysis
+            .divergences([syntax], context.source, context.knowledge)
+        {
+            divergences
+                .entry(ptr::from_ref(divergence.exit))
+                .or_default()
+                .push(divergence);
+        }
+    }
     let checker = TypeChecker::new(context.analysis, context.knowledge);
     let types = InferenceSession::new(&checker, context.source, context.source.syntax());
     ExpressionChecks {
@@ -121,6 +150,7 @@ pub(super) fn spawn<'a>(
         types: &types,
         rewrites,
         transfers,
+        divergences,
         parameter_instance_tests: HashMap::new(),
         installation_targets: HashSet::new(),
         operator_verdicts: Vec::new(),
@@ -160,6 +190,9 @@ struct ExpressionChecks<'a, 'context> {
     /// Control transfers of the cell, with the construct receiving each;
     /// absent when the cell's structure is unknown.
     transfers: HashMap<*const Expr, Option<ControlTransferTarget<'a>>>,
+    /// What each expression that always leaves keeps from running, by that
+    /// expression; empty when the cell's structure is unknown.
+    divergences: HashMap<*const Expr, Vec<Divergence<'a>>>,
     /// Inheritance-test counts keyed by the resolved parameter binding.
     parameter_instance_tests: HashMap<BindingId, usize>,
     /// The operator and `new` expressions installations write to, `X + Y` of
@@ -250,6 +283,7 @@ impl<'a> ExpressionChecks<'a, '_> {
         ) {
             self.invalid_control_transfer(expression);
         }
+        self.divergence(expression);
         if let Some((_, parts)) = &assignment {
             self.explicit_install_required(expression, parts);
         }
@@ -1268,6 +1302,65 @@ impl<'a> ExpressionChecks<'a, '_> {
                 );
             }
             _ => {}
+        }
+    }
+
+    /// What `exit`, which always leaves, keeps from running: the code after
+    /// it, the operation waiting for its value, or the rest of its loop.
+    fn divergence(&mut self, exit: &Expr) {
+        let source = self.context.source;
+        for divergence in self
+            .divergences
+            .remove(&ptr::from_ref(exit))
+            .unwrap_or_default()
+        {
+            let leaves = LEAVING_PHRASES
+                .iter()
+                .filter(|(way, _)| divergence.ends.contains(*way))
+                .map(|(_, phrase)| *phrase)
+                .collect::<Vec<_>>();
+            let leaves = if leaves.is_empty() {
+                ENDLESS_PHRASE.to_string()
+            } else {
+                format!("always {}", leaves.join(" or "))
+            };
+            let (rule, range, message) = match divergence.cut {
+                CutOff::Code { first, last } => (
+                    &catalog::UNREACHABLE_CODE,
+                    source
+                        .range_for_syntax(first)
+                        .zip(source.range_for_syntax(last))
+                        .map(|(first, last)| TextRange::new(first.start, last.end)),
+                    format!(
+                        "This code never runs: the expression before it {leaves}; remove \
+                         the code or make that exit conditional"
+                    ),
+                ),
+                CutOff::Operation(operation) => (
+                    &catalog::ABANDONED_OPERATION,
+                    source.range_for_syntax(operation),
+                    format!(
+                        "This expression never completes: an operand {leaves} before its \
+                         value is used; evaluate that operand on its own"
+                    ),
+                ),
+                CutOff::Repetition(statement) => (
+                    &catalog::LOOP_NEVER_REPEATS,
+                    source.range_for_syntax(statement.keyword()),
+                    format!(
+                        "This loop never repeats: its body {leaves} on the first \
+                         iteration; make that exit conditional or drop the loop"
+                    ),
+                ),
+            };
+            let (Some(range), Some(exit)) = (range, source.range_for_syntax(divergence.exit))
+            else {
+                continue;
+            };
+            self.sink.spawn(
+                rule,
+                Finding::new(range, message).with_note(exit, format!("this {leaves}")),
+            );
         }
     }
 

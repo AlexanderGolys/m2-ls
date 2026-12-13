@@ -204,7 +204,7 @@ CONSTRUCTOR_TYPICAL_VALUE {
         severity: HINT,
     }
 
-    /// A local binding that is never read. Names starting with `_` are exempt.
+    /// A local binding that is never read.
     ///
     /// ```m2
     /// f = () -> (
@@ -657,6 +657,45 @@ INVALID_CONTROL_TRANSFER {
         code: "E08",
         name: "invalid-control-transfer",
         severity: ERROR,
+    }
+
+    /// Code after an expression that always leaves: one that returns, breaks,
+    /// continues, throws, raises an error, or loops without end.
+    ///
+    /// ```m2
+    /// f = n -> (return n; print n)
+    /// g = () -> (while true do print 1; 2)
+    /// ```
+UNREACHABLE_CODE {
+        code: "E34",
+        name: "unreachable-code",
+        severity: WARNING,
+        tags: [UNNECESSARY],
+    }
+
+    /// An operation whose operand always leaves before its value is used, so
+    /// the operation never happens.
+    ///
+    /// ```m2
+    /// f = n -> (total := return n; total)
+    /// g = n -> 1 + error "no"
+    /// ```
+ABANDONED_OPERATION {
+        code: "E35",
+        name: "abandoned-operation",
+        severity: WARNING,
+    }
+
+    /// A loop whose body always leaves on its first iteration, so it never
+    /// repeats.
+    ///
+    /// ```m2
+    /// first' = L -> for x in L do return x
+    /// ```
+LOOP_NEVER_REPEATS {
+        code: "E36",
+        name: "loop-never-repeats",
+        severity: WARNING,
     }
 
     /// `x <- y` used as an assignment target, alone or inside a parallel

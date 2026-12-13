@@ -484,6 +484,7 @@ dependencies = [
 name = "m2-ls"
 version = "2.12.1"
 dependencies = [
+ "bitflags 2.13.1",
  "dashmap",
  "m2-syn",
  "pathdiff",

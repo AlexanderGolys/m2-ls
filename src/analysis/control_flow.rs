@@ -6,6 +6,10 @@
 //! steps it is inside, and the callback functions that calls such as
 //! `apply(L, x -> …)` pass on.
 
+mod completion;
+
+pub use completion::{Completions, CutOff, Divergence};
+
 use std::collections::HashMap;
 use std::ptr;
 
@@ -39,6 +43,14 @@ impl<'ast> LoopStatement<'ast> {
         match self {
             Self::For(node) => node,
             Self::While(node) => node,
+        }
+    }
+
+    /// The keyword opening the loop.
+    pub fn keyword(self) -> &'ast dyn Spanned {
+        match self {
+            Self::For(node) => &node.for_token,
+            Self::While(node) => &node.while_token,
         }
     }
 }

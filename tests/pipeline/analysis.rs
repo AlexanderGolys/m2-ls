@@ -2561,6 +2561,46 @@ async fn control_transfers_require_their_runtime_body() {
 }
 
 #[tokio::test]
+async fn divergence_reports_what_never_runs() {
+    let mut session = DocumentSession::open("f := x -> x\n").await;
+
+    for (source, expected) in [
+        ("f := n -> (return n; print n)\n", Some("E34")),
+        ("f := n -> (error \"no\"; print n)\n", Some("E34")),
+        (
+            "f := c -> (if c then return 1 else throw 2; 3)\n",
+            Some("E34"),
+        ),
+        ("f := () -> (while true do print 1; 2)\n", Some("E34")),
+        ("f := () -> (for i do print i; 2)\n", Some("E34")),
+        ("f := L -> for x in L list (continue; x)\n", Some("E34")),
+        ("f := n -> (total := return n)\n", Some("E35")),
+        ("f := n -> 1 + error \"no\"\n", Some("E35")),
+        ("f := n -> {return n, 2}\n", Some("E35")),
+        ("f := L -> for x in L do return x\n", Some("E36")),
+        ("f := c -> (while c() do break; 2)\n", Some("E36")),
+        ("f := c -> (if c then return 1; 2)\n", None),
+        ("f := c -> (try return 1 else 2; 3)\n", None),
+        ("f := c -> (try error \"no\"; 3)\n", None),
+        ("f := c -> (c or error \"no\"; 3)\n", None),
+        ("f := c -> (catch throw 1; 3)\n", None),
+        ("f := c -> (while true do (if c() then break); 2)\n", None),
+        ("f := () -> (for i to 3 do print i; 2)\n", None),
+        (
+            "f := L -> for x in L do (if x > 1 then continue; return x)\n",
+            None,
+        ),
+        ("f := () -> (error := x -> x; error 1; 2)\n", None),
+    ] {
+        for code in ["E34", "E35", "E36"] {
+            replace_and_assert_diagnostic(&mut session, source, code, expected == Some(code)).await;
+        }
+    }
+
+    session.shutdown().await;
+}
+
+#[tokio::test]
 async fn assignment_and_protection_diagnostics_preserve_source_sensitive_analysis() {
     let source = concat!(
         "[x, y] = [a, b, c]\n",
