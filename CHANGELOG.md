@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- S03 `redundant-control-parentheses` reports a pair only when the cell
+  parses the same without it, as the formatter's parentheses removal
+  already did. `new T from (k => v)` is no longer flagged: without the
+  parentheses it reads `(new T from k) => v`. The fix removes one pair at
+  a time, so `if ((x)) then` becomes `if (x) then` first.
+
 - The formatter wraps lines longer than `lines.softWidth` (100) by default:
   `lines.breaks` defaults to `"wrap"` in the `core` profile, as it already
   did in `experimental`. Set `lines.breaks = "keep"` to leave line breaks as

@@ -103,7 +103,7 @@ next.
 | `T06` | `option-value-mismatch` | warning | an option value of none of the documented types, or a symbol outside the values the option accepts |
 | `S01` | `option-key-convention` | hint | an option name or unbound symbol value that does not use PascalCase in an option declaration or a call |
 | `S02` | `unused-binding` | warning | a local that is never read; names starting with `_` are exempt |
-| `S03` | `redundant-control-parentheses` | hint | parentheses the keyword already delimits: `if (n > 0) then` |
+| `S03` | `redundant-control-parentheses` | hint | parentheses the keyword already delimits: `if (n > 0) then`, but not `new T from (k => v)`, which without them is `(new T from k) => v` |
 | `S04` | `prefer-coalescence` | hint | a null test `??` says directly, including conditional chains assigning the same variable |
 | `S05` | `unnecessary-null-branch` | hint | an `if` with a removable `null` branch |
 | `S06` | `ring-variable-naming` | hint | a multi-character ring variable such as `x0` instead of `x_0` |

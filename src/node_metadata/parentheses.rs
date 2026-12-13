@@ -81,6 +81,20 @@ pub struct Grouping {
 }
 
 impl Grouping {
+    /// The grouping `holder` makes when it parenthesizes one expression
+    /// rather than holding statements; `argument` when the pair opens a
+    /// call's argument.
+    fn around(holder: &ExprParen, argument: bool) -> Option<Self> {
+        let content = holder.expr.as_deref().filter(|_| holder.stmts.is_empty())?;
+        let delimiter = holder.delimiter.delimiter();
+        Some(Self {
+            opening: delimiter.opening_span().range()?,
+            content: content.try_span()?.range()?,
+            closing: delimiter.closing_span()?.range()?,
+            spaced_argument: argument && !Groupings::is_bracketed(content),
+        })
+    }
+
     /// The groupings of `cell`, parsed from `text`, under `calls`, outer
     /// before inner.
     fn of(cell: &Cell, text: &str, calls: CallParentheses) -> Vec<Self> {
@@ -294,22 +308,13 @@ impl Groupings<'_> {
 impl<'ast> Visit<'ast> for Groupings<'_> {
     fn visit_expr(&mut self, expression: &'ast Expr) {
         if let Expr::Paren(holder) = expression {
-            let delimiter = holder.delimiter.delimiter();
-            let grouping = holder
-                .expr
-                .as_deref()
-                .filter(|_| holder.stmts.is_empty())
-                .and_then(|content| {
-                    let grouping = Grouping {
-                        opening: delimiter.opening_span().range()?,
-                        content: content.try_span()?.range()?,
-                        closing: delimiter.closing_span()?.range()?,
-                        spaced_argument: self.arguments.contains(&ptr::from_ref(expression))
-                            && !Self::is_bracketed(content),
-                    };
-                    self.qualifies(&grouping, expression, content)
-                        .then_some(grouping)
-                });
+            let argument = self.arguments.contains(&ptr::from_ref(expression));
+            let grouping = Grouping::around(holder, argument).filter(|grouping| {
+                holder
+                    .expr
+                    .as_deref()
+                    .is_some_and(|content| self.qualifies(grouping, expression, content))
+            });
             self.found.extend(grouping);
         }
         visit::visit_expr(self, expression);
@@ -386,6 +391,17 @@ impl Grouping {
             }
         }
         (current.source() != cell.source()).then(|| current.source().to_string())
+    }
+}
+
+impl ParsedCell {
+    /// Whether `parentheses`, an expression of this cell's syntax, are
+    /// redundant on their own: the cell parses the same without them. So
+    /// `if (x) then y` reads as `if x then y`, while `new T from (k => v)`
+    /// needs them, `new T from k => v` being `(new T from k) => v`.
+    pub fn is_redundant_grouping(&self, parentheses: &ExprParen) -> bool {
+        Grouping::around(parentheses, false)
+            .is_some_and(|grouping| grouping.removed_from(self).is_some())
     }
 }
 

@@ -47,7 +47,9 @@ use unary_call::UnarySymbolCall;
 pub enum RewriteKind {
     /// `x .3`, an application to a float literal, meant as `x#3`.
     AmbiguousFloatMemberAccess,
-    /// Parentheses around a control expression its keyword already delimits.
+    /// Parentheses around a control expression its keyword already delimits:
+    /// `if (x) then`, but not `new T from (k => v)`, whose `from` takes only
+    /// operators binding tighter than `=>`.
     RedundantControlParentheses,
     /// A null test that `??=` expresses.
     CoalescingAssignment,
@@ -192,7 +194,9 @@ pub struct RewriteSites<'ast, 'source, Source: ?Sized> {
 }
 
 impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'source, Source> {
-    /// The rewrite sites of the given cells, in source order.
+    /// The rewrite sites of the given cells, in source order. Sites needing
+    /// facts beyond one visit are candidates here, which
+    /// [`Self::collect_analyzed`] confirms.
     pub fn collect(
         cells: impl IntoIterator<Item = &'ast Cell>,
         source: &'source Source,
@@ -211,8 +215,8 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
         collector.sites
     }
 
-    /// Collects rewrites and validates those requiring name and type facts,
-    /// with those only compile-time evaluation finds.
+    /// Collects rewrites and validates those requiring name and type facts
+    /// or a reparse, with those only compile-time evaluation finds.
     /// Use this entry point for diagnostics and actions so both offer the same
     /// edits, including when a hint is suppressed or fixing the whole file.
     pub fn collect_analyzed(
@@ -230,6 +234,18 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
             .into_iter()
             .filter_map(|mut site| {
                 let applicable = match site.kind {
+                    RewriteKind::RedundantControlParentheses => {
+                        let bytes = source.syntax_bytes(site.expression)?;
+                        let Expr::Paren(parentheses) = site.expression else {
+                            unreachable!("control parentheses are a parenthesized expression")
+                        };
+                        source
+                            .syntax()
+                            .cells_intersecting(bytes.clone())
+                            .iter()
+                            .find(|cell| cell.document_range().contains(&bytes.start))
+                            .is_some_and(|cell| cell.is_redundant_grouping(parentheses))
+                    }
                     RewriteKind::MappingComposition => MappingComposition::of(site.expression)
                         .is_some_and(|mapping| mapping.is_applicable(analysis, source, knowledge)),
                     RewriteKind::BooleanComparison => BooleanComparison::of(site.expression)
@@ -361,27 +377,22 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
                 replacement,
             );
         }
-        if let Some(&(_, owner)) = self
-            .control_slots
-            .iter()
-            .find(|(slot, _)| ptr::eq(*slot, expression))
-        {
-            // Parentheses around statements are a block, not a grouping, and
-            // parentheses spanning lines free their content from the newline
-            // rule: without them `from (f)⏎ \ L` ends at the line break.
-            if matches!(expression, Expr::Paren(holder) if holder.stmts.is_empty())
-                && !self.text(expression).contains('\n')
-            {
-                let replacement = expression
-                    .unparenthesized()
-                    .map(|inner| self.text(inner).to_string());
-                self.push(
-                    RewriteKind::RedundantControlParentheses,
-                    expression,
-                    Some(owner),
-                    replacement,
-                );
-            }
+        if let (Some(&(_, owner)), Expr::Paren(holder)) = (
+            self.control_slots
+                .iter()
+                .find(|(slot, _)| ptr::eq(*slot, expression)),
+            expression,
+        ) {
+            let replacement = holder
+                .expr
+                .as_deref()
+                .map(|content| self.text(content).to_string());
+            self.push(
+                RewriteKind::RedundantControlParentheses,
+                expression,
+                Some(owner),
+                replacement,
+            );
         }
         let replacement = self.augmented_assignment(expression);
         self.push(
@@ -1264,6 +1275,7 @@ fn negated_comparison(operator: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocumentSnapshot;
     use crate::node_metadata::SyntaxSnapshot;
     use crate::source::DocumentSource;
 
@@ -1278,6 +1290,28 @@ mod tests {
         )
         .into_iter()
         .filter(|site| site.kind == kind)
+        .map(|site| site.replacement)
+        .collect()
+    }
+
+    /// The redundant control parentheses of `text`, as replacement text,
+    /// confirmed by reparsing their cell.
+    fn control_parentheses(text: &str) -> Vec<String> {
+        let knowledge = ObjectRegistry::default();
+        let document =
+            DocumentSnapshot::from_text(text.to_owned(), &knowledge).expect("fixture should parse");
+        RewriteSites::collect_analyzed(
+            document
+                .syntax()
+                .cells()
+                .iter()
+                .filter_map(|cell| cell.syntax()),
+            &document,
+            document.analysis(),
+            &knowledge,
+        )
+        .into_iter()
+        .filter(|site| site.kind == RewriteKind::RedundantControlParentheses)
         .map(|site| site.replacement)
         .collect()
     }
@@ -1334,33 +1368,21 @@ mod tests {
         }
     }
 
-    /// Parentheses holding statements before their value are a block: removing
-    /// them would drop the statements. Parentheses spanning lines keep their
-    /// content from ending at a line break. Neither is ever redundant.
+    /// Control parentheses are redundant exactly where their cell parses the
+    /// same without them: never around statements, which they make a block,
+    /// across lines, whose break would end the content, or around an operator
+    /// looser than the keyword's slot takes, as `from (k => v)`.
     #[test]
-    fn parentheses_around_statements_or_lines_are_not_redundant() {
-        let redundant = RewriteKind::RedundantControlParentheses;
-
-        assert_eq!(
-            rewrites(
-                "f = x -> if x then 1 else (c = 2; d = 3; c + d)\n",
-                redundant
-            ),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            rewrites(
-                "f = v -> new M from ((e -> {e})\n     \\ toList v)\n",
-                redundant
-            ),
-            Vec::<String>::new(),
-            "without them the line break ends `new M from (e -> {{e}})`"
-        );
-        assert_eq!(
-            rewrites("f = x -> if x then 1 else (2)\n", redundant),
-            ["2"],
-            "a plain grouping still is"
-        );
+    fn control_parentheses_are_redundant_where_the_cell_parses_the_same() {
+        for (text, redundant) in [
+            ("f = x -> if x then 1 else (c = 2; d = 3; c + d)\n", &[][..]),
+            ("f = v -> new M from ((e -> {e})\n     \\ toList v)\n", &[]),
+            ("V = new T of E from (name => ())\n", &[]),
+            ("f = x -> if x then 1 else (2)\n", &["2"]),
+            ("W = new T of (A) from (x)\n", &["A", "x"]),
+        ] {
+            assert_eq!(control_parentheses(text), redundant, "{text:?}");
+        }
     }
 
     /// A local bound only to be tested against `null` folds into the `??`
@@ -1436,10 +1458,7 @@ mod tests {
                 rewrites(text, RewriteKind::InlinedNullBinding),
                 Vec::<String>::new()
             );
-            assert_eq!(
-                rewrites(text, RewriteKind::RedundantControlParentheses),
-                Vec::<String>::new()
-            );
+            assert_eq!(control_parentheses(text), Vec::<String>::new());
         }
     }
 
