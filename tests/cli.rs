@@ -392,7 +392,7 @@ fn automatic_configuration_respects_overlay_precedence() {
     let reports = |output: &Output| {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(
-            String::from_utf8_lossy(&output.stdout).contains("E22"),
+            String::from_utf8_lossy(&output.stdout).contains("E33"),
             "{output:?}"
         );
     };

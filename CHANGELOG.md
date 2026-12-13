@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- E33 `new-operand-not-hash-table`: the class and the `of` parent of `new`
+  must be hash tables, which Macaulay2 checks when the line runs. One check
+  covers both slots, so `new A of E from (name => ())` with `E` unbound is
+  now an error, like `new 3` or `new Type of "s"`. An unbound class of
+  `new` moves from E22 to E33. Installations `new T of P := …` stay with
+  E22 and E28.
+
 - The server no longer stops answering while you type. Every edit asked
   the editor to refresh semantic tokens and waited for its answer while
   holding the update lock; once edits arrived faster than they were

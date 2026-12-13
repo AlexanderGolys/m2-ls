@@ -793,6 +793,20 @@ DISPATCH_ARGUMENT_NOT_TYPE {
         severity: ERROR,
     }
 
+    /// A class or parent of `new` known to be no hash table, as an unbound
+    /// name, which is the symbol it spells: Macaulay2 refuses it as the
+    /// prospective class or parent when the line runs.
+    ///
+    /// ```m2
+    /// A = new Type of HashTable
+    /// v = new A of Missing from {}
+    /// ```
+NEW_OPERAND_NOT_HASH_TABLE {
+        code: "E33",
+        name: "new-operand-not-hash-table",
+        severity: ERROR,
+    }
+
     /// A sum, difference or product of matrices whose dimensions the program
     /// determines and which do not combine: Macaulay2 rejects them when it
     /// evaluates the expression.

@@ -864,7 +864,7 @@ async fn conflicting_package_contexts_do_not_choose_a_type_arbitrarily() {
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic["code"] == "E22"),
+            .any(|diagnostic| diagnostic["code"] == "E33"),
         "{opened}"
     );
     assert!(
@@ -891,7 +891,7 @@ async fn source_imports_activate_in_source_order() {
     let diagnostics = response_array(&opened["params"]["diagnostics"]);
     let lines = |code| diagnostic_lines(diagnostics, code);
     assert_eq!(lines("T05"), vec![0], "{opened}");
-    assert_eq!(lines("E22"), vec![1], "{opened}");
+    assert_eq!(lines("E33"), vec![1], "{opened}");
     assert_eq!(lines("S19"), vec![4], "{opened}");
     assert!(
         lines("E13").is_empty(),
@@ -921,7 +921,7 @@ async fn project_settings_reload_and_explicit_client_values_take_precedence() {
         )
         .await;
     let updated = next_diagnostic_codes(&mut server, &workspace.uri).await;
-    assert!(updated.contains(&"E22".to_string()), "{updated:?}");
+    assert!(updated.contains(&"E33".to_string()), "{updated:?}");
     server
         .notify(
             "workspace/didChangeConfiguration",

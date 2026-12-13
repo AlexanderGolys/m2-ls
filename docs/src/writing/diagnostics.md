@@ -84,7 +84,7 @@ next.
 | `E19` | `manual-type-dispatch` | warning | three or more `instance` tests of the same function parameter anywhere in its body; consider method specializations |
 | `E20` | `list-record-shape` | warning | a list-family `instance` check combined with a fixed length above one; consider a hash-table-based record type |
 | `E21` | `float-key` | error | a floating-point key or index, including a key inferred to have floating-point type; approximate equality makes lookup unreliable |
-| `E22` | `unresolved-value` | error | an unbound constructor type, installation domain, or indexed receiver, slots where a symbol is never a value; declare or explicitly import the value |
+| `E22` | `unresolved-value` | error | an unbound installation domain or indexed receiver, slots where a symbol is never a value; declare or explicitly import the value |
 | `E23` | `matrix-shape-mismatch` | error | a sum, difference or product of matrices written out whose dimensions cannot combine: `A * A` for a 2×3 `A` |
 | `E24` | `division-by-zero` | error | a number divided by an exact zero written out: `1/0`, `1.5/0`; `1/0.` is valid and gives infinity |
 | `E25` | `package-rebinding` | error | assigning to a package's name, such as `Core = 3`: Macaulay2 accepts it, after which `package` returns `null` for everything the package defines |
@@ -94,6 +94,7 @@ next.
 | `E30` | `binary-method-options` | error | `method(Binary => true, Options => …)`: Macaulay2 spreads a single `Array` or other `VisibleList` argument into the call's arguments, so `f [1, 2]` runs `f(1, 2)` and `f []` finds no method, and `methodOptions` reports no options; drop `Binary` or `Options` |
 | `E31` | `method-lookup-arity` | warning | an installation of more types than the method's calls look up: `f(ZZ, ZZ) := …` on `f = method(Dispatch => Thing)` or `Dispatch => Type`, which takes the one sequence `(a, b)`, or `f(ZZ, ZZ, ZZ) := …` on a `Binary => true` method, whose calls fold pairwise; declare `Dispatch` as a list, or install for two types |
 | `E32` | `dispatch-argument-not-type` | error | `h(1, 1)` with `h = method(Dispatch => {Type})`: an argument the method looks up by itself, rather than by its class, must be a type |
+| `E33` | `new-operand-not-hash-table` | error | a class or `of` parent of `new` known to be no hash table, which Macaulay2 refuses: `new 3`, `new Type of "s"`, or `new A of E` with `E` unbound, the symbol it spells |
 | `T01` | `parallel-assignment-type` | error | `(a, b) = 5` |
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |
@@ -422,8 +423,10 @@ counts only its effective installation. A declaration already specifying a
 
 ## Resolved values and symbolic names
 
-`E22` requires a definition where no symbol can stand: the class after `new`,
-the receiver of indexed access, or a domain an installation dispatches on.
+`E22` requires a definition where no symbol can stand: the receiver of indexed
+access, or a domain an installation dispatches on. The class and the `of` parent
+of `new` must be hash tables, so `E33` reports an unbound name there, the
+symbol it spells, as it reports `new 3` or `new Type of "s"`.
 Elsewhere an unbound name is the symbol it spells, which the type checks judge:
 `g 3` applies a symbol, for which `T05` finds no method, and `if done then`
 tests one, which `T02` reports as no `Boolean`. A

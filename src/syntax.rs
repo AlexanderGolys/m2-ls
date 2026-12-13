@@ -466,8 +466,13 @@ pub trait ClauseSyntax {
     fn clause_value(&self) -> &Expr;
 }
 
-/// The method a `new` installation makes.
+/// The operands of `new` and the method a `new` installation makes.
 pub trait NewSyntax {
+    /// The class `T` and, with an `of` clause, the parent `P` of
+    /// `new T of P`. Macaulay2 requires both to be hash tables, so it refuses
+    /// `new A of E` with `E` unbound: a symbol is no hash table.
+    fn class_and_parent(&self) -> Vec<&Expr>;
+
     /// The domains `new T of P from I := …` dispatches on: `T`, `P` and `I`.
     /// Without an `of` clause a sequence of one to three types in the `from`
     /// clause is spread, so `new T from (Type, List) := …` installs on `T`,
@@ -477,17 +482,19 @@ pub trait NewSyntax {
 }
 
 impl NewSyntax for ExprNew {
+    fn class_and_parent(&self) -> Vec<&Expr> {
+        iter::once(self.class.as_ref())
+            .chain(self.of_clause.as_ref().map(ClauseSyntax::clause_value))
+            .collect()
+    }
+
     fn installation_domains(&self) -> Vec<&Expr> {
-        let parent = self.of_clause.as_ref().map(ClauseSyntax::clause_value);
         let initializer = self.from_clause.as_ref().map(ClauseSyntax::clause_value);
-        let initializers = match (parent, initializer) {
+        let initializers = match (&self.of_clause, initializer) {
             (None, Some(initializer)) => initializer.arguments().into_iter().flatten().collect(),
             _ => Vec::from_iter(initializer),
         };
-        iter::once(self.class.as_ref())
-            .chain(parent)
-            .chain(initializers)
-            .collect()
+        [self.class_and_parent(), initializers].concat()
     }
 }
 

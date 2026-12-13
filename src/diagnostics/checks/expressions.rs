@@ -35,7 +35,7 @@ use crate::object_registry::{ObjectKnowledge, ObjectName, ObjectRegistry, Object
 use crate::source::{DocumentSource, SourceNavigation, SyntaxNavigation, SyntaxSource};
 use crate::syntax::{
     AssignmentOperator, AssignmentParts, AssignmentSyntax, AssignmentTarget, AssignmentTraversal,
-    ControlSyntax, Destructuring, ExpressionSyntax, PackedArguments,
+    ControlSyntax, Destructuring, ExpressionSyntax, NewSyntax, PackedArguments,
 };
 use crate::typesystem::{InferredType, SubtypeEvidence, TypeKnowledge, TypeRole};
 
@@ -162,8 +162,9 @@ struct ExpressionChecks<'a, 'context> {
     transfers: HashMap<*const Expr, Option<ControlTransferTarget<'a>>>,
     /// Inheritance-test counts keyed by the resolved parameter binding.
     parameter_instance_tests: HashMap<BindingId, usize>,
-    /// The operator expressions installations write to, `X + Y` of `X + Y
-    /// := f`: they name methods rather than apply operators.
+    /// The operator and `new` expressions installations write to, `X + Y` of
+    /// `X + Y := f` or `new T of P` of `new T of P := f`: they name methods
+    /// rather than apply operators or make instances.
     installation_targets: HashSet<*const Expr>,
     /// Whether no method of each operator met so far accepts the operand
     /// types it met them with, keyed also by whether it met them in a
@@ -187,8 +188,15 @@ impl<'a> Visit<'a> for ExpressionChecks<'a, '_> {
     }
 
     fn visit_expr_assign(&mut self, assignment: &'a ExprAssign) {
-        if let AssignmentTarget::Operator(operation) = assignment.parts().target {
-            self.installation_targets.insert(ptr::from_ref(operation));
+        if matches!(
+            assignment.parts().target,
+            AssignmentTarget::Operator(_) | AssignmentTarget::New(_)
+        ) {
+            let target = assignment
+                .left
+                .unparenthesized()
+                .unwrap_or(&assignment.left);
+            self.installation_targets.insert(ptr::from_ref(target));
         }
         assignment.visit_installing(self);
     }
@@ -249,6 +257,7 @@ impl<'a> ExpressionChecks<'a, '_> {
             self.list_record_shape(conditional);
         }
         self.condition_type(expression, &knowledge);
+        self.new_operand_tables(expression, &knowledge);
         if let Some((node, _)) = &assignment {
             self.install_codomain(node, &knowledge);
         }
@@ -290,7 +299,6 @@ impl<'a> ExpressionChecks<'a, '_> {
                     }
                 }
             }
-            Expr::New(node) => self.required_value(&node.class, "type", knowledge),
             Expr::Assign(assignment) => self.installation_domains(assignment, knowledge),
             Expr::Binary(index) if index.op.spelling() == <Token![#]>::SPELLING => {
                 self.required_value(&index.left, "indexed value", knowledge)
@@ -300,8 +308,7 @@ impl<'a> ExpressionChecks<'a, '_> {
     }
 
     /// Reports `expression`, the `role` of its slot, when it is an unbound
-    /// name, once even where several slots require it: the `T` of
-    /// `new T from List := …` is both the class of `new` and a domain.
+    /// name that no `E22` reports yet.
     fn required_value(
         &mut self,
         expression: &Expr,
@@ -1308,27 +1315,67 @@ impl<'a> ExpressionChecks<'a, '_> {
             Expr::While(node) => ("while", node.cond.as_ref()),
             _ => return,
         };
-        let Some(range) = self.context.source.range_for_syntax(condition) else {
+        let Some(actual) = self.type_outside(condition, TypeRole::Boolean, knowledge) else {
             return;
         };
-        let checker = TypeChecker::new(self.context.analysis, knowledge);
-        let actual = self.types.infer(condition, self.types.scope_at(condition));
-        if actual.possibility_by(&TypeRole::Boolean.object_name(), |candidate, bound| {
-            checker.subtype_evidence(candidate, bound, range.start, knowledge)
-        }) != SubtypeEvidence::Disproven
+        self.spawn(
+            &catalog::CONDITION_TYPE,
+            condition,
+            format!("{construct} condition must have type `Boolean`, but this expression has type `{actual}`"),
+        );
+    }
+
+    /// A class or parent of `new` whose type cannot be a hash table, an
+    /// unbound name among them. An installation `new T of P := …` is left to
+    /// the domain checks, which ask more of `T` and `P`.
+    fn new_operand_tables(&mut self, expression: &'a Expr, knowledge: &ObjectRegistryView<'_>) {
+        let Expr::New(node) = expression else {
+            return;
+        };
+        if self
+            .installation_targets
+            .contains(&ptr::from_ref(expression))
         {
             return;
         }
-        self.sink.spawn(
-            &catalog::CONDITION_TYPE,
-            Finding::new(
-                range,
-                format!(
-                    "{construct} condition must have type `Boolean`, but this expression has type `{}`",
-                    actual.label().unwrap_or_else(|| "unknown".to_string())
+        for (slot, operand) in ["class", "parent"].into_iter().zip(node.class_and_parent()) {
+            let Some(actual) = self.type_outside(operand, TypeRole::HashTable, knowledge) else {
+                continue;
+            };
+            let reason = match self.unbound_symbol(operand, knowledge) {
+                Some(symbol) => format!(
+                    "`{}` has no binding, so it is a symbol: define or import it",
+                    symbol.text()
                 ),
-            ),
-        );
+                None => format!("this expression has type `{actual}`: give a type here"),
+            };
+            self.spawn(
+                &catalog::NEW_OPERAND_NOT_HASH_TABLE,
+                operand,
+                format!("`new` requires a hash table as its {slot}, which Macaulay2 checks when the line runs, but {reason}"),
+            );
+        }
+    }
+
+    /// The label of the inferred type of `expression` when no value of that
+    /// type can be an instance of the class `role` names.
+    fn type_outside(
+        &self,
+        expression: &'a Expr,
+        role: TypeRole,
+        knowledge: &ObjectRegistryView<'_>,
+    ) -> Option<String> {
+        let position = self.context.source.position_for_syntax(expression)?;
+        let bound = TypeChecker::new(self.context.analysis, knowledge).resolve_type_at(
+            &role.object_name(),
+            position,
+            knowledge,
+        )?;
+        let actual = self
+            .types
+            .infer(expression, self.types.scope_at(expression));
+        (actual.containment(&bound) == SubtypeEvidence::Disproven)
+            .then(|| actual.label().unwrap_or_else(|| "unknown".into()))
     }
 
     /// A method installation whose codomain inference can supply, or whose
