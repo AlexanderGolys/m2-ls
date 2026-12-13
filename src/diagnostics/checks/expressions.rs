@@ -575,10 +575,15 @@ impl<'a> ExpressionChecks<'a, '_> {
         self.missing_delimiter(&delimiter);
     }
 
-    /// Spawns when `delimiter` was never closed in source.
+    /// Spawns when `delimiter` was never closed in source, naming the token
+    /// it lacks: "Missing `)` closing this delimiter".
     fn missing_delimiter(&mut self, delimiter: &Delimiter) {
         if let Some(closing) = delimiter.closing_span().filter(Span::is_empty) {
-            self.spawn(&catalog::MISSING_NODE, &closing, "Missing: delimiter");
+            let message = format!(
+                "Missing `{}` closing this delimiter",
+                delimiter.kind.closing()
+            );
+            self.spawn(&catalog::MISSING_NODE, &closing, &message);
         }
     }
 

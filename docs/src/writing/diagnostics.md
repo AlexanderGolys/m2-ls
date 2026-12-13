@@ -61,7 +61,7 @@ next.
 | Code | Name | Severity | Reported for |
 | --- | --- | --- | --- |
 | `X01` | `syntax-error` | error | source the grammar cannot parse, worded by the parser's cause: `x = )` reads "Syntax error: unexpected closing delimiter" |
-| `X02` | `missing-node` | error | a token the grammar expected, such as an `if` ending after `then` |
+| `X02` | `missing-node` | error | a delimiter a recovered parse leaves unclosed, naming its closing token: "Missing `)` closing this delimiter" |
 | `X03` | `ambiguous-float-member-access` | warning | `L.1`, which is `L` applied to the float `.1`; fix: `L#1` |
 | `X04` | `multiple-assignment-targets` | error | a parallel-assignment target that cannot be assigned: `(a, 1) = (2, 3)` |
 | `X05` | `colon-equal-part-assignment` | error | `L#0 := 5`; parts are assigned with `=` |
