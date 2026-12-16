@@ -94,19 +94,28 @@ pub struct Operator {
 }
 
 impl Operator {
+    /// Binary operators whose ordinary result is Boolean even without a catalog signature.
+    pub const COMPARISONS: [&str; 8] = [
+        <Token![==] as Token>::SPELLING,
+        <Token![===] as Token>::SPELLING,
+        <Token![!=] as Token>::SPELLING,
+        <Token![=!=] as Token>::SPELLING,
+        <Token![<] as Token>::SPELLING,
+        <Token![<=] as Token>::SPELLING,
+        <Token![>] as Token>::SPELLING,
+        <Token![>=] as Token>::SPELLING,
+    ];
+
+    /// Binary operators combining the truth of their operands.
+    pub const CONNECTIVES: [&str; 3] = [
+        <Token![and] as Token>::SPELLING,
+        <Token![or] as Token>::SPELLING,
+        <Token![xor] as Token>::SPELLING,
+    ];
+
     /// Whether this operator's ordinary result is Boolean even without a catalog signature.
     pub fn is_comparison(&self) -> bool {
-        [
-            <Token![==] as Token>::SPELLING,
-            <Token![===] as Token>::SPELLING,
-            <Token![!=] as Token>::SPELLING,
-            <Token![=!=] as Token>::SPELLING,
-            <Token![<] as Token>::SPELLING,
-            <Token![<=] as Token>::SPELLING,
-            <Token![>] as Token>::SPELLING,
-            <Token![>=] as Token>::SPELLING,
-        ]
-        .contains(&self.token.name())
+        Self::COMPARISONS.contains(&self.token.name())
     }
 
     /// Whether this binary operator is =, :=, or <- rather than an ordinary computation.

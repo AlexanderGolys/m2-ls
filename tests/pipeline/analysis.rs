@@ -593,6 +593,7 @@ async fn control_flow_conditions_require_booleans_without_function_coloring() {
         "if 1 then 2 else 3\n",
         "callable = value -> value\n",
         "if callable then 2 else 3\n",
+        "if #(callable \\ {1}) > 0 then 2 else 3\n",
     );
     let mut session =
         DocumentSession::open_with_related(source, "i = value -> value\nj = value -> value\n")
@@ -610,6 +611,10 @@ async fn control_flow_conditions_require_booleans_without_function_coloring() {
     assert_eq!(
         token_at(&tokens, source, "callable", 1).0,
         session.semantic_token_type("variable")
+    );
+    assert_eq!(
+        token_at(&tokens, source, "callable", 2).0,
+        session.semantic_token_type("function")
     );
     assert_eq!(session.diagnostic_lines("T02"), vec![1, 7, 8, 11, 13]);
 

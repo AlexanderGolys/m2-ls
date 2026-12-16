@@ -304,7 +304,10 @@ An installation head keeps the token its object has elsewhere and adds
 ## Fine print
 
 - A function used as an `if` or `while` condition is shown as a plain variable:
-  it is a value there, not a call.
+  it is a value there, not a call. Only the values the condition tests count —
+  directly or through comparisons, `and`, `or`, `xor` and `not` — so `ready`
+  in `if ready and #L > 0` is a variable, while `first` in
+  `if #(first \ L) > 1` is still the function it maps.
 - A local `n := 5` is a variable, never a number — literal types do not leak
   into names.
 - The `optionalParameter` modifier applies to keys only; values retain their ordinary

@@ -53,6 +53,7 @@ impl Analysis {
             context: SymbolContext::default(),
             tokens: Vec::new(),
             symbol_starts: HashSet::new(),
+            tested_starts: HashSet::new(),
             merged: Vec::new(),
         };
         source.syntax().visit_from(start, &mut symbols);
@@ -507,14 +508,10 @@ where
 /// What the syntax around a symbol says about how it is used.
 #[derive(Debug, Clone, Copy, Default)]
 struct SymbolContext {
-    /// Within the condition of the nearest enclosing `if` or `while`.
-    condition: bool,
     /// Within the target of the nearest enclosing assignment.
     assignment_target: bool,
     /// The symbol a quote returns without evaluating it.
     quoted: bool,
-    /// The function applied by an application.
-    application_head: bool,
 }
 
 /// Emits symbol tokens with their context, and merged tokens for single
@@ -532,6 +529,9 @@ struct SymbolTokens<'analysis, 'source, 'knowledge, Source: ?Sized, Knowledge: ?
     tokens: Vec<SourceSemanticToken>,
     /// Where each visited symbol starts, so the lexical pass skips it.
     symbol_starts: HashSet<usize>,
+    /// Where the symbols an `if` or `while` condition tests start: the `ready`
+    /// of `if ready and #L > 0`, but neither `L` nor the `f` of `if any(L, f)`.
+    tested_starts: HashSet<usize>,
     /// Bytes of merged tokens, whose parts the lexical pass skips.
     merged: Vec<ByteRange>,
 }
@@ -547,6 +547,21 @@ where
         change(&mut self.context);
         visit(self);
         self.context = inherited;
+    }
+
+    /// Records the symbols among the values `condition` tests.
+    fn record_tested(&mut self, condition: &Expr) {
+        let source = self.source;
+        self.tested_starts.extend(
+            condition
+                .tested_values()
+                .into_iter()
+                .filter_map(|value| match value {
+                    Expr::Symbol(symbol) => source.syntax_bytes(symbol),
+                    _ => None,
+                })
+                .map(|bytes| bytes.start),
+        );
     }
 
     /// Emits one token spanning several syntax parts.
@@ -574,6 +589,7 @@ where
             return;
         };
         self.symbol_starts.insert(bytes.start);
+        let is_condition_value = self.tested_starts.contains(&bytes.start);
         let span = self.source.span_for_bytes(bytes);
         let position = span.range().start;
         let knowledge = self.knowledge_provider.at_position(position);
@@ -595,7 +611,7 @@ where
             is_expression_symbol: !matches!(name, "true" | "false")
                 && !context.quoted
                 && !context.assignment_target,
-            is_condition_value: context.condition && !context.application_head,
+            is_condition_value,
         });
     }
 
@@ -625,47 +641,17 @@ where
                 }
             }
         }
-        if matches!(access.op, m2_syn::nodes::BinaryOperator::Space(_)) {
-            self.within(
-                |context| {
-                    context.application_head = matches!(access.left.as_ref(), Expr::Symbol(_))
-                },
-                |this| this.visit_expr(&access.left),
-            );
-            self.within(
-                |context| context.application_head = false,
-                |this| this.visit_expr(&access.right),
-            );
-        } else {
-            visit::visit_expr_binary(self, access);
-        }
+        visit::visit_expr_binary(self, access);
     }
 
     fn visit_expr_if(&mut self, node: &'ast ExprIf) {
-        self.within(
-            |context| context.condition = true,
-            |this| this.visit_expr(&node.cond),
-        );
-        self.within(
-            |context| context.condition = false,
-            |this| {
-                this.visit_then_clause(&node.then_clause);
-                if let Some(else_clause) = &node.else_clause {
-                    this.visit_else_clause(else_clause);
-                }
-            },
-        );
+        self.record_tested(&node.cond);
+        visit::visit_expr_if(self, node);
     }
 
     fn visit_expr_while(&mut self, node: &'ast ExprWhile) {
-        self.within(
-            |context| context.condition = true,
-            |this| this.visit_expr(&node.cond),
-        );
-        self.within(
-            |context| context.condition = false,
-            |this| this.visit_loop_body(&node.body),
-        );
+        self.record_tested(&node.cond);
+        visit::visit_expr_while(self, node);
     }
 
     fn visit_expr_quote(&mut self, quote: &'ast ExprQuote) {

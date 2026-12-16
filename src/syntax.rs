@@ -6,6 +6,7 @@ use m2_syn::{Delimiter, DelimiterValue, Span, Spanned, Token};
 use std::iter;
 
 use crate::analysis::Dispatch;
+use crate::analysis::Operator;
 use crate::analysis::QuotedName;
 use crate::source::{ByteRange, SourceNavigation};
 
@@ -21,6 +22,11 @@ pub trait ExpressionSyntax {
     /// `(x := f(); if x then y else z)` they are `y` and `z`. A `return` ends
     /// with none, leaving early instead, and so does an empty holder `(x;)`.
     fn final_values(&self) -> Vec<&Expr>;
+    /// The values this expression tests as a condition: its final values,
+    /// seen through comparisons, connectives and `not` down to their operands.
+    /// In `not (x == 0 or ready)` they are `x`, `0` and `ready`, while the
+    /// `f` of `#f(L) > 0` only helps compute the tested `#f(L)`.
+    fn tested_values(&self) -> Vec<&Expr>;
     /// Symbol spelling when this exact expression is a symbol, without peeling holders.
     fn symbol_name(&self) -> Option<&str>;
     /// This expression as `x#i`, the `#` indexing of `x`; `#?` and the
@@ -95,6 +101,28 @@ impl ExpressionSyntax for Expr {
             }
             _ => vec![expression],
         }
+    }
+
+    fn tested_values(&self) -> Vec<&Expr> {
+        self.final_values()
+            .into_iter()
+            .flat_map(|value| match value {
+                Self::Binary(operation)
+                    if [Operator::COMPARISONS.as_slice(), &Operator::CONNECTIVES]
+                        .concat()
+                        .contains(&operation.op.spelling()) =>
+                {
+                    [&*operation.left, &*operation.right]
+                        .into_iter()
+                        .flat_map(Self::tested_values)
+                        .collect()
+                }
+                Self::Prefix(negation) if negation.op.spelling() == <Token![not]>::SPELLING => {
+                    negation.expr.tested_values()
+                }
+                value => vec![value],
+            })
+            .collect()
     }
 
     fn symbol_name(&self) -> Option<&str> {
