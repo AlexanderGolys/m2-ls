@@ -20,6 +20,7 @@ use crate::settings::{DefaultLibraryMode, DefaultLibrarySetting, SemanticTokenSe
 use crate::source::{ByteRange, DocumentSpan, SourceNavigation, SymbolMention, SyntaxSource};
 use crate::source_package::CodeFragment;
 use crate::string_literal::LiteralSource;
+use crate::typesystem::{CoreType, TypeKnowledge};
 use crate::workspace_index::{WorkspaceDefinitionKnowledge, WorkspaceIndex, WorkspaceView};
 use m2_syn::nodes::ExprDebug;
 use m2_syn::visit::{self, Visit};
@@ -770,9 +771,10 @@ where
             || source_token
                 .syntax_token_type
                 .is_some_and(M2SemanticTokenType::emit_alongside_syntax_highlighting);
-        let names_local = binding
+        let names_global = binding
             .as_ref()
-            .is_some_and(|(binding, _)| binding.is_local());
+            .is_none_or(|(binding, _)| !binding.is_local())
+            && source_token.source_role != Some(SourceSemanticRole::PropertyKey);
         let package = source_token
             .is_symbol
             .then(|| {
@@ -788,7 +790,7 @@ where
             .map(|token| {
                 if source_token.is_symbol {
                     token.with_binding_protection(
-                        !names_local && self.is_protected_global(source_text, position),
+                        names_global && self.is_protected_global(source_text, position),
                     )
                 } else {
                     token
@@ -796,7 +798,7 @@ where
             })
             .map(|token| {
                 if source_token.is_symbol {
-                    self.with_indexed_library_modifiers(token, source_text, position, names_local)
+                    self.with_indexed_library_modifiers(token, source_text, position, names_global)
                 } else {
                     token
                 }
@@ -807,19 +809,22 @@ where
             })
     }
 
-    /// Classifies indexed library bindings without transferring their origin to local shadows.
-    /// A package name is reassignable like any unprotected global, but it names a
-    /// namespace, not a setting, so it never carries
-    /// [`LibraryConfigParam`](M2SemanticTokenModifier::LibraryConfigParam).
+    /// Classifies indexed library bindings for occurrences that name the global
+    /// binding: a local shadow or the `key` of `H.key` names something else and
+    /// inherits nothing from it. A package name is reassignable like any
+    /// unprotected global, but it names a namespace, not a setting, so it never
+    /// carries [`LibraryConfigParam`](M2SemanticTokenModifier::LibraryConfigParam),
+    /// however the occurrence is classified — `symbol Text` quotes the `Text`
+    /// package's name.
     fn with_indexed_library_modifiers(
         &self,
         token: M2SemanticToken,
         name: &str,
         position: Position,
-        names_local: bool,
+        names_global: bool,
     ) -> M2SemanticToken {
         let knowledge = self.builtins.at(position);
-        let record = (!names_local)
+        let record = names_global
             .then(|| knowledge.get_record(&ObjectName::new(name)))
             .flatten()
             .filter(|record| !self.document.object_registry().is_source_object(&record.id));
@@ -830,8 +835,9 @@ where
             )
             .with_modifier_state(
                 M2SemanticTokenModifier::LibraryConfigParam,
-                token.token_type != M2SemanticTokenType::Package
-                    && record.is_some_and(|record| !record.protected),
+                record.is_some_and(|record| {
+                    !record.protected && !knowledge.descends_from(&record.class, CoreType::Package)
+                }),
             )
     }
 

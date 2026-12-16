@@ -120,7 +120,7 @@ compiled policies describe the value; package policies describe the binding's
 origin. `readonly` independently describes symbol protection. Local aliases and
 shadows remain assignable. Indexed protected exports carry `libraryConst`; indexed
 mutable exports other than package names carry `libraryConfigParam`. These modifiers describe the library
-binding, never local aliases or shadows, and do not depend on `defaultLibrary`.
+binding, never local aliases, shadows or the key of `H.key`, and do not depend on `defaultLibrary`.
 
 ## Standard-only compatibility { #standard-only }
 

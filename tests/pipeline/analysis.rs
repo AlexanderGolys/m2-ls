@@ -813,10 +813,11 @@ async fn primary_code_resolves_core_names_it_does_not_define() {
 }
 
 /// Library export modifiers follow indexed binding protection and exclude local
-/// aliases; a package name is a namespace, never a configuration parameter.
+/// aliases and selected keys; a package name is a namespace, never a
+/// configuration parameter, even quoted.
 #[tokio::test]
 async fn indexed_library_modifiers_follow_binding_protection() {
-    let source = "ZZ\nallowableThreads\nalias = ZZ\nalias\nf = ZZ -> ZZ\nCore\nloadedPackages\n";
+    let source = "ZZ\nallowableThreads\nalias = ZZ\nalias\nf = ZZ -> ZZ\nCore\nloadedPackages\nsymbol Core\nalias.allowableThreads\n";
     let mut session = DocumentSession::open(source).await;
     let tokens = semantic_tokens(&mut session).await;
     let constant = session.semantic_token_modifier("libraryConst");
@@ -837,7 +838,13 @@ async fn indexed_library_modifiers_follow_binding_protection() {
     for occurrence in 2..4 {
         assert_eq!(token_at(&tokens, source, "ZZ", occurrence).1 & library, 0);
     }
-    assert_eq!(token_at(&tokens, source, "Core", 0).1 & library, 0);
+    for occurrence in 0..2 {
+        assert_eq!(token_at(&tokens, source, "Core", occurrence).1 & library, 0);
+    }
+    assert_eq!(
+        token_at(&tokens, source, "allowableThreads", 1).1 & library,
+        0
+    );
     assert_eq!(
         token_at(&tokens, source, "loadedPackages", 0),
         (session.semantic_token_type("variable"), config)

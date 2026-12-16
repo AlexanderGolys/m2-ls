@@ -24,10 +24,11 @@ has `algebraic`. A method installation keeps its `method` type and adds
 : Mark indexed library bindings exported as protected or mutable, respectively.
   For example, `ZZ` carries `libraryConst`, while `allowableThreads` carries
   `libraryConfigParam`. Protection describes reassignment of the binding,
-  independently of whether its value can be mutated. Local aliases and shadows
-  carry neither modifier, and a package name such as `Core` never carries
-  `libraryConfigParam`: it is reassignable, but it names a namespace, not a
-  setting. Both are independent of `defaultLibrary` and are
+  independently of whether its value can be mutated. Local aliases, shadows and
+  the key of an access (the `allowableThreads` of `H.allowableThreads`) carry
+  neither modifier, and a package name such as `Core` never carries
+  `libraryConfigParam`, quoted (`symbol Core`) or not: it is reassignable, but
+  it names a namespace, not a setting. Both are independent of `defaultLibrary` and are
   removed in standard-only mode.
 
 `readonly`
