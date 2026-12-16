@@ -528,6 +528,11 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
             "Simplify condition",
             "if doubleNotValue then doubleNotResult",
         ),
+        (
+            "precedence :=",
+            "Use `importFrom`",
+            "importFrom_Core {\"precedence\"}",
+        ),
     ] {
         let actions = code_actions_at(
             &mut server,
@@ -577,6 +582,7 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
             "Simplify redundant branches in `try` expression",
         ),
         ("simpleCondition", "Simplify condition"),
+        ("bodyPrecedence :=", "Use `importFrom`"),
     ] {
         let actions =
             code_actions_at(&mut server, &workspace.uri, needle, &document_diagnostics).await;

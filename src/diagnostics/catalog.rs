@@ -346,6 +346,20 @@ PREFER_FIRST {
         severity: HINT,
     }
 
+    /// A cell binding a package's unexported symbol's value to the symbol's
+    /// own name, which `importFrom_Core {"precedence"}` replaces by making the
+    /// symbol itself visible. Only a whole cell is flagged: Macaulay2 resolves
+    /// a cell's names when parsing it, so the import reaches only later cells.
+    ///
+    /// ```m2
+    /// precedence := value Core#"private dictionary"#"precedence"
+    /// ```
+PREFER_IMPORT_FROM {
+        code: "S36",
+        name: "prefer-import-from",
+        severity: HINT,
+    }
+
     /// A local integer counter immediately followed by a `while` loop that
     /// advances it by one. A `for` loop expresses the iteration directly.
     /// The index must be unused outside the loop, with no other writes,

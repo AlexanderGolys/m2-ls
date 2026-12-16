@@ -138,6 +138,7 @@ next.
 | `S29` | `prefer-for-loop` | hint | a local counter initialized before a `while`, incremented once per iteration, and unused outside the loop |
 | `S30` | `redundant-for-start` | hint | an explicit `from 0` clause, the default start of a numeric `for` loop |
 | `S35` | `prefer-first` | hint | `L#0` expressible as `first L`; a subject the same statement indexes further keeps its index, as in `(a, b) = (y#0, y#1)`, as do an assignment target and a hash table, whose `h#0` looks up the key `0` |
+| `S36` | `prefer-import-from` | hint | `precedence := value Core#"private dictionary"#"precedence"` expressible as `importFrom_Core {"precedence"}`, which makes the symbol itself visible; only a statement of its own, since an import inside a function body comes after its names are resolved |
 | `D01` | `unknown-documentation-section` | error | a SimpleDoc keyword or `document` option that does not exist there |
 | `D02` | `malformed-documentation` | error | documentation SimpleDoc or `document` rejects: a repeated section, a multi-line headline, `Inputs` without `Usage`, … |
 | `D03` | `missing-documentation-key` | error | a documentation page without a `Key` |

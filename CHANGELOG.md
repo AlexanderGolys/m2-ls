@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `S36 prefer-import-from` flags a statement binding a package's
+  unexported symbol's value to its own name,
+  `precedence := value Core#"private dictionary"#"precedence"`, and fixes
+  it to `importFrom_Core {"precedence"}`. Only a top-level statement is
+  flagged: an import inside a function body comes after the body's names
+  are resolved.
+
 - Library tables — dictionaries, hash tables such as `typicalValues`, and
   the lists Core keeps as its state, such as `loadedPackages` — are
   highlighted as the variables they are, no longer as `struct`.

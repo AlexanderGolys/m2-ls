@@ -189,6 +189,7 @@ fn rewrite_title(site: &RewriteSite<'_>) -> &'static str {
         RewriteKind::IfCondition => "Simplify condition",
         RewriteKind::ElseIfChain => "Flatten nested if into else-if chain",
         RewriteKind::FirstElement => "Use `first`",
+        RewriteKind::PrivateImport => "Use `importFrom`",
     }
 }
 
@@ -606,6 +607,7 @@ impl<'a> CodeActionContext<'a, '_> {
             self.innermost_site(RewriteKind::CoalescedTry),
             self.innermost_site(RewriteKind::AugmentedAssignment),
             self.innermost_site(RewriteKind::FirstElement),
+            self.innermost_site(RewriteKind::PrivateImport),
             innermost(RewriteKind::IfCondition, is_if),
             else_if_chain,
         ]

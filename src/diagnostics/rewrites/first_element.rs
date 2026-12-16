@@ -2,13 +2,14 @@
 
 use std::collections::HashSet;
 
-use m2_syn::nodes::{Cell, Expr, ExprBinary, Literal};
+use m2_syn::nodes::{Cell, Expr, Literal};
 use m2_syn::visit::{self, Visit};
-use m2_syn::{Spanned, Token};
+use m2_syn::Spanned;
 
 use crate::analysis::Analysis;
 use crate::object_registry::ObjectRegistry;
 use crate::source::{SourceNavigation, SyntaxSource};
+use crate::syntax::ExpressionSyntax;
 use crate::typesystem::{CoreType, TypeKnowledge};
 
 /// `x#0`, the element `first x` names. `first` agrees with `#0` on strings,
@@ -29,20 +30,11 @@ impl<'ast> FirstElement<'ast> {
 
     /// Recognizes `subject#0`.
     pub fn of(expression: &'ast Expr) -> Option<Self> {
-        let index = Self::indexing(expression)?;
+        let index = expression.indexing()?;
         matches!(index.right.as_ref(), Expr::Literal(Literal::Integer(index)) if index.text() == Self::INDEX)
             .then_some(Self {
                 subject: &index.left,
             })
-    }
-
-    /// `expression` as `x#i`, the `#` indexing of `x`; `#?` and the prefix
-    /// length `#x` are other operations.
-    fn indexing(expression: &Expr) -> Option<&ExprBinary> {
-        match expression {
-            Expr::Binary(index) if index.op.spelling() == <Token![#]>::SPELLING => Some(index),
-            _ => None,
-        }
     }
 
     /// Whether `first` at `site` is the standard function, no source
@@ -105,7 +97,7 @@ struct UnpackedSubjects<'source, Source: ?Sized> {
 
 impl<'ast, Source: SourceNavigation + ?Sized> Visit<'ast> for UnpackedSubjects<'_, Source> {
     fn visit_expr(&mut self, expression: &'ast Expr) {
-        if let Some(index) = FirstElement::indexing(expression) {
+        if let Some(index) = expression.indexing() {
             if FirstElement::of(expression).is_none() {
                 self.found.extend(
                     self.source

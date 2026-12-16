@@ -713,6 +713,7 @@ impl<'a> ExpressionChecks<'a, '_> {
                         "An operand here always has one value, so this is"
                     }
                     RewriteKind::FirstElement => "Name the first element with",
+                    RewriteKind::PrivateImport => "Make the unexported symbol visible with",
                     kind if kind.is_simplification() => "This expression can be simplified to",
                     _ => return None,
                 };

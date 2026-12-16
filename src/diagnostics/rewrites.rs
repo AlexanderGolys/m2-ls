@@ -37,6 +37,7 @@ mod constructor_call;
 mod decided_operand;
 mod first_element;
 mod null_binding;
+mod private_import;
 mod unary_call;
 
 use boolean_comparison::BooleanComparison;
@@ -44,6 +45,7 @@ use composition::{LambdaComposition, MappingComposition};
 use constructor_call::ConstructorCall;
 use decided_operand::DecidedOperands;
 use first_element::FirstElement;
+use private_import::PrivateImport;
 use unary_call::UnarySymbolCall;
 
 /// What a rewrite site simplifies.
@@ -94,6 +96,9 @@ pub enum RewriteKind {
     ElseIfChain,
     /// `x#0`, which `first x` names.
     FirstElement,
+    /// A cell binding a package's unexported symbol's value to its name,
+    /// which `importFrom` makes visible directly.
+    PrivateImport,
 }
 
 impl RewriteKind {
@@ -143,6 +148,7 @@ impl RewriteKind {
             Self::IfCondition => &catalog::SIMPLIFIABLE_IF_CONDITION,
             Self::ElseIfChain => &catalog::FLATTENABLE_IF_CHAIN,
             Self::FirstElement => &catalog::PREFER_FIRST,
+            Self::PrivateImport => &catalog::PREFER_IMPORT_FROM,
         }
     }
 
@@ -1130,6 +1136,9 @@ impl<'ast, Source: SourceNavigation + ?Sized> Visit<'ast> for RewriteSites<'ast,
         self.unpacked = FirstElement::unpacked_subjects(cell, self.source);
         if let Elements::Single(value) = &cell.elems {
             self.discarded.insert(ptr::from_ref(value.as_ref()));
+            let replacement = PrivateImport::of(value, self.source)
+                .and_then(|import| import.replacement(self.source));
+            self.push(RewriteKind::PrivateImport, value, None, replacement);
         }
         visit::visit_cell(self, cell);
     }

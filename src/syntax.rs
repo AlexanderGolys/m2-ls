@@ -2,7 +2,7 @@
 
 use m2_syn::nodes::*;
 use m2_syn::visit::{self, Visit};
-use m2_syn::{Delimiter, DelimiterValue, Span, Spanned};
+use m2_syn::{Delimiter, DelimiterValue, Span, Spanned, Token};
 use std::iter;
 
 use crate::analysis::Dispatch;
@@ -23,6 +23,9 @@ pub trait ExpressionSyntax {
     fn final_values(&self) -> Vec<&Expr>;
     /// Symbol spelling when this exact expression is a symbol, without peeling holders.
     fn symbol_name(&self) -> Option<&str>;
+    /// This expression as `x#i`, the `#` indexing of `x`; `#?` and the
+    /// prefix length `#x` are other operations.
+    fn indexing(&self) -> Option<&ExprBinary>;
     /// How an option key is spelled: a symbol by its name, `Eps`, a string
     /// literal with its delimiters, `"Eps"`. Macaulay2 keeps the two apart,
     /// so the spellings of distinct keys never coincide.
@@ -97,6 +100,13 @@ impl ExpressionSyntax for Expr {
     fn symbol_name(&self) -> Option<&str> {
         match self {
             Self::Symbol(symbol) => Some(symbol.text()),
+            _ => None,
+        }
+    }
+
+    fn indexing(&self) -> Option<&ExprBinary> {
+        match self {
+            Self::Binary(index) if index.op.spelling() == <Token![#]>::SPELLING => Some(index),
             _ => None,
         }
     }

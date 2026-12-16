@@ -47,6 +47,8 @@ simplifyUnequal = if not (unequalLeft != unequalRight) then unequalThen else une
 simplifyLess = if not (lessLeft < lessRight) then lessValue
 simplifyDoubleNot = if not not doubleNotValue then doubleNotResult
 keepSimpleIf = if simpleCondition then simpleResult
+precedence := value Core#"private dictionary"#"precedence"
+privateInBody = () -> (bodyPrecedence := value Core#"private dictionary"#"bodyPrecedence"; bodyPrecedence)
 rawDelimiter = "a\/\/\/b"
 
 ringTarget = method(Dispatch => Type)
