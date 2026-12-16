@@ -34,6 +34,8 @@ pub mod suppression;
 
 pub use checks::{collect, collect_located, DiagnosticInputs, LiveUpdate};
 
+use std::fmt::Display;
+
 use serde::{Deserialize, Deserializer};
 use tower_lsp::lsp_types::{
     Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag, Location,
@@ -41,7 +43,9 @@ use tower_lsp::lsp_types::{
 };
 use tower_lsp::Client;
 
+use crate::analysis::{MethodDeclarationOption, MethodOptionSlot};
 use crate::document::DocumentSnapshot;
+use crate::object_registry::ObjectName;
 use crate::package_index::SourceResolver;
 use crate::settings::DiagnosticSettings;
 use crate::source_package::PackageExport;
@@ -188,6 +192,26 @@ impl Finding {
             replacement: replacement.into(),
         });
         self
+    }
+
+    /// The finding, also fixed by writing `option => value` into the
+    /// `method(...)` call declaring `method`, when that call has a `slot`
+    /// for it: `method()` does, the unbracketed `method List` does not.
+    pub fn with_declared_option(
+        self,
+        method: impl Display,
+        slot: Option<MethodOptionSlot>,
+        option: MethodDeclarationOption,
+        value: &ObjectName,
+    ) -> Self {
+        let Some(slot) = slot else {
+            return self;
+        };
+        self.with_fix(
+            format!("Declare `{} => {value}` on `{method}`", option.name()),
+            slot.at,
+            slot.written(option, value),
+        )
     }
 
     /// The finding, additionally pointing at `range` for the reason `message`.

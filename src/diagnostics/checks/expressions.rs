@@ -1510,11 +1510,7 @@ impl<'a> ExpressionChecks<'a, '_> {
                             option.name()
                         ),
                     )
-                    .with_fix(
-                        format!("Declare `{} => {codomain}` on `{name}`", option.name()),
-                        slot.at,
-                        slot.written(option, codomain),
-                    ),
+                    .with_declared_option(name, Some(slot), option, codomain),
                     None => Finding::new(
                         range,
                         format!(
@@ -1642,11 +1638,15 @@ impl<'a> ExpressionChecks<'a, '_> {
         else {
             return;
         };
+        let name = call
+            .left
+            .symbol_name()
+            .expect("a disjoint call names its method");
         self.spawn(
             &catalog::CALL_DOMAIN_MISMATCH,
             call,
             format!(
-                "No known method domain matches these argument types: ({})",
+                "No known method of `{name}` accepts these argument types: ({})",
                 arguments
                     .iter()
                     .map(|argument| argument.label().unwrap_or_else(|| "unknown".into()))
@@ -2096,7 +2096,7 @@ mod tests {
                 .expect("call must have disjoint argument types");
             assert_eq!(
                 diagnostic.finding.message,
-                format!("No known method domain matches these argument types: {expected}")
+                format!("No known method of `f` accepts these argument types: {expected}")
             );
         }
     }

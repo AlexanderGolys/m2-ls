@@ -92,16 +92,18 @@ impl MethodTypicalValue<'_, '_> {
         if count * MAJORITY_DENOMINATOR <= installations.len() * MAJORITY_NUMERATOR {
             return;
         }
-        let option = MethodDeclarationOption::TypicalValue.name();
+        let option = MethodDeclarationOption::TypicalValue;
+        let name = symbol.text();
         self.sink.spawn(
             &catalog::SHARED_METHOD_CODOMAIN,
             Finding::new(
                 range,
                 format!(
-                    "{count} of {} installations of `{}` annotate `{codomain}`; consider setting `{option} => {codomain}` once in its `method(...)` declaration, retaining any differing per-method annotations.",
-                    installations.len(), symbol.text(),
+                    "{count} of {} installations of `{name}` annotate `{codomain}`; consider setting `{} => {codomain}` once in its `method(...)` declaration, retaining any differing per-method annotations.",
+                    installations.len(), option.name(),
                 ),
-            ),
+            )
+            .with_declared_option(name, function.option_slot, option, codomain),
         );
     }
 

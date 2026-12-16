@@ -32,11 +32,12 @@ Each of these fixes the diagnostic it is attached to:
   inference deduced. `new` installations do not need this annotation:
   construction sets the result class to the requested type.
 
-**Declare `TypicalValue => T` on `f`** — `T03`
-: Offered first, and applied by **Fix all in file**, when every installation
-  of a method the file declares returns the same type, annotated or deduced,
-  and there are at least two. One option in the declaration then covers them
-  all:
+**Declare `TypicalValue => T` on `f`** — `T03`, `S07`
+: Offered first by `T03`, and applied by **Fix all in file**, when every
+  installation of a method the file declares returns the same type, annotated
+  or deduced, and there are at least two. `S07` offers it on the declaration
+  when most of the installations annotate one type. One option in the
+  declaration then covers them all:
 
   ```m2
   f = method(Dispatch => Type)

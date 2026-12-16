@@ -102,7 +102,7 @@ next.
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |
 | `T04` | `install-codomain-mismatch` | warning | a declared codomain contradicting the inferred result: `g ZZ := String => n -> n + 1` |
-| `T05` | `call-domain-mismatch` | warning | no known method domain can accept the inferred argument types, or no method of an operator its operand types: `"(" \| dir` with an unbound `dir`, a `Symbol`. It marks the operator with the values beside it and names the operands that are names; uncertain matches remain valid. A library method counts the methods the file installs on it like those of its own methods: after `value Foo := x -> x#"value"`, `value` accepts a `Foo`. A call in a function body runs when the function is called, so it may reach methods installed below it |
+| `T05` | `call-domain-mismatch` | warning | no known method of the called function, which it names, can accept the inferred argument types, or no method of an operator its operand types: `"(" \| dir` with an unbound `dir`, a `Symbol`. It marks the operator with the values beside it and names the operands that are names; uncertain matches remain valid. A library method counts the methods the file installs on it like those of its own methods: after `value Foo := x -> x#"value"`, `value` accepts a `Foo`. A call in a function body runs when the function is called, so it may reach methods installed below it |
 | `T07` | `call-arity-mismatch` | warning | a fixed-parameter source lambda called with the wrong argument count; computed sequences of unknown length remain unchecked |
 | `T06` | `option-value-mismatch` | warning | an option value of none of the documented types, or a symbol outside the values the option accepts |
 | `S01` | `option-key-convention` | hint | an option name or unbound symbol value that does not use PascalCase in an option declaration or a call |
@@ -448,7 +448,9 @@ out of five installations qualify; six out of eight do not.
 renderLabel = §function.readonly|method§(§enumMember.option.readonly|TypicalValue§ => §type.readonly|String§, §enumMember.option.readonly|Options§ => {§property.option|Width§ => 80})
 ```
 
-Keep the declaration's existing options and differing per-method codomain
+Its quick fix writes the option into a bracketed `method(...)` call, keeping
+the declaration's existing options; `S27` then offers to remove each
+annotation the option has made redundant. Keep differing per-method codomain
 annotations. Those annotations override the shared typical value. Unannotated
 installations count toward the total but not toward the annotated majority.
 Inferred codomains do not count as explicit annotations. Reinstalling a domain

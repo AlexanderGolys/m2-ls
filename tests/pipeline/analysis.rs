@@ -5670,6 +5670,25 @@ async fn dominant_method_codomains_suggest_a_typical_value() {
             assert_eq!(findings.len(), 1);
             assert_eq!(findings[0]["severity"], 4);
             assert_eq!(findings[0]["range"]["start"]["line"], 0);
+            let uri = session.uri().to_string();
+            let actions = session
+                .request(
+                    "textDocument/codeAction",
+                    json!({
+                        "textDocument": {"uri": uri},
+                        "range": findings[0]["range"],
+                        "context": {"diagnostics": [findings[0]]}
+                    }),
+                )
+                .await;
+            let insertion = json!({"line": 0, "character": "renderLabel = method(".len()});
+            assert_eq!(
+                response_array(&actions)[0]["edit"]["changes"][&uri][0],
+                json!({
+                    "range": {"start": insertion, "end": insertion},
+                    "newText": "TypicalValue => String"
+                })
+            );
             let declared = source.replace("method()", "method(TypicalValue => String)");
             session.replace(&declared).await;
             session.save().await;
