@@ -876,7 +876,9 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
             .map(|(_, name)| name.clone())
     }
 
-    /// Domain is disjoint associated with the recognized method installation or signature.
+    /// Whether no known method of the call accepts `arguments`. A method
+    /// another workspace file declares is never disjoint: the methods other
+    /// files install on it are unknown here.
     fn method_domain_is_disjoint(
         &self,
         function: Option<&FunctionInfo>,
@@ -888,7 +890,9 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         let Some(products) = self.inferred_dispatch_products(arguments, position, knowledge) else {
             return false;
         };
-        if products.is_empty() {
+        if products.is_empty()
+            || record.is_some_and(|record| knowledge.is_source_object(&record.id))
+        {
             return false;
         }
         let mut has_domains = false;

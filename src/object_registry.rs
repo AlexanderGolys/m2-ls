@@ -574,6 +574,11 @@ impl ObjectRegistryView<'_> {
                 .and_then(|(_, effective_from)| effective_from)
                 .is_some_and(|effective_from| effective_from > source_position)
     }
+
+    /// Whether the workspace import graph supplied `object`.
+    pub fn is_source_object(&self, object: &ObjectId) -> bool {
+        self.registry.is_source_object(object)
+    }
 }
 
 /// Canonical symbol identity of one named Macaulay2 object.

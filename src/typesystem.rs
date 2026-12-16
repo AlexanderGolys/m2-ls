@@ -3,11 +3,11 @@
 //! This module does not evaluate Macaulay2. It queries the active object
 //! environment only to answer conservative type and dispatch questions.
 
-use crate::builtin_index::{CallableInfo, MethodSignature};
 use tower_lsp::lsp_types::Position;
 
+use crate::builtin_index::{CallableInfo, MethodSignature};
 use crate::object_registry::{
-    ObjectKnowledge, ObjectName, ObjectRegistry, ObjectRegistryView, TypeId,
+    ObjectId, ObjectKnowledge, ObjectName, ObjectRegistry, ObjectRegistryView, TypeId,
 };
 
 /// The types `Core` defines, declared as their tree.
@@ -50,6 +50,14 @@ pub trait TypeKnowledge: ObjectKnowledge + PositionedTypeKnowledge {
     /// Whether a later package inclusion shadows a global source definition of
     /// `name` made at `source_position`.
     fn shadows_source(&self, _name: &ObjectName, _source_position: Position) -> bool {
+        false
+    }
+
+    /// Whether another workspace file supplied `object`. Its record carries
+    /// none of the methods the workspace installs on it, so its method list
+    /// proves nothing missing: `rod = method()` in one file and
+    /// `rod Expression := …` in another leave `rod`'s record without methods.
+    fn is_source_object(&self, _object: &ObjectId) -> bool {
         false
     }
 
@@ -126,17 +134,29 @@ impl PositionedTypeKnowledge for ObjectRegistryView<'_> {
     }
 }
 
-impl TypeKnowledge for ObjectRegistry {}
+impl TypeKnowledge for ObjectRegistry {
+    fn is_source_object(&self, object: &ObjectId) -> bool {
+        ObjectRegistry::is_source_object(self, object)
+    }
+}
 
 impl TypeKnowledge for ObjectRegistryView<'_> {
     fn shadows_source(&self, name: &ObjectName, source_position: Position) -> bool {
         ObjectRegistryView::shadows_source(self, name, source_position)
+    }
+
+    fn is_source_object(&self, object: &ObjectId) -> bool {
+        ObjectRegistryView::is_source_object(self, object)
     }
 }
 
 impl<T: TypeKnowledge + ?Sized> TypeKnowledge for &T {
     fn shadows_source(&self, name: &ObjectName, source_position: Position) -> bool {
         T::shadows_source(self, name, source_position)
+    }
+
+    fn is_source_object(&self, object: &ObjectId) -> bool {
+        T::is_source_object(self, object)
     }
 }
 
