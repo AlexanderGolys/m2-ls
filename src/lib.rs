@@ -19,7 +19,7 @@
 #![recursion_limit = "512"]
 
 use std::backtrace::Backtrace;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::panic;
@@ -60,6 +60,7 @@ mod library_constructors;
 mod library_globals;
 mod library_index;
 mod macaulay2;
+mod message_order;
 mod meta;
 mod node_metadata;
 mod object_hierarchy;
@@ -118,6 +119,7 @@ use diagnostics::{publish_diagnostics, visible_diagnostics};
 use document::{DocumentSnapshot, FileProperties};
 use init_file::{InitFile, InitFileDirective, InitFileStart, InitFiles};
 use library_index::{LibraryIndex, LibrarySources};
+use message_order::{MessageOrder, OrderedService};
 use package_index::{Macaulay2Environment, SourceResolver};
 use session::{ClientInput, ExitNotificationService, SessionEnd};
 use strum::IntoEnumIterator;
@@ -131,6 +133,7 @@ use crate::semantic_token::M2SemanticToken;
 use crate::settings::{
     LogLevel, ParsedSettings, ProjectConfiguration, ServerSettings, SettingProblem, SettingsStore,
 };
+use crate::source::{DocumentSource, SourceNavigation};
 use crate::workspace_index::{
     WorkspaceDefinitionKnowledge, WorkspaceIndex, WorkspaceSymbolKnowledge, WorkspaceView,
 };
@@ -156,9 +159,13 @@ struct Backend {
     /// The global definitions of the open documents and of the files they load
     /// and the packages they import.
     workspace_index: Arc<WorkspaceIndex>,
-    /// Serializes source mutations so a stale background refresh cannot restore
-    /// definitions after a subsequent edit, deletion, or workspace change.
-    workspace_updates: tokio::sync::Mutex<()>,
+    /// The order the client sent its messages in. Notifications take effect
+    /// one at a time in that order, so no update overtakes an earlier one.
+    order: Arc<MessageOrder>,
+    /// The text of open documents the client edited further than their
+    /// analysis: edits it followed with another one before any request could
+    /// read them.
+    unanalyzed_sources: DashMap<Url, DocumentSource>,
     /// The library sources navigation enters, replaced when `sources.*`
     /// changes.
     library: SettingsStore<Arc<LibraryIndex>>,
@@ -188,7 +195,7 @@ struct Backend {
 
 impl Backend {
     /// Session state before initialization selects the optional catalog.
-    fn new(client: Client) -> Self {
+    fn new(client: Client, order: Arc<MessageOrder>) -> Self {
         let environment = Macaulay2Environment::current();
         let registry = ObjectRegistry::load("");
         let library =
@@ -205,7 +212,8 @@ impl Backend {
             documents: DashMap::new(),
             document_versions: DashMap::new(),
             workspace_index,
-            workspace_updates: tokio::sync::Mutex::new(()),
+            order,
+            unanalyzed_sources: DashMap::new(),
             settings: SettingsStore::new(ServerSettings::defaults().clone()),
             client_settings: SettingsStore::new(serde_json::Value::Null),
             semantic_tokens_augment_syntax: ClientSupport::default(),
@@ -238,8 +246,8 @@ impl Backend {
         ProjectConfiguration::load(root.as_deref(), &self.client_settings.snapshot())
     }
 
-    /// Re-index files whose explicit loads name a changed path. Diagnostics
-    /// are published after the resulting source contexts have been refreshed.
+    /// Re-index files whose explicit loads name a changed path, with the
+    /// files they now load. [`Self::refresh_context_diagnostics`] links them.
     async fn refresh_loaders_of(&self, path: &Path) {
         for loader in self.workspace_index.loaders_under(path) {
             let Some(document) = self.documents.get(&loader) else {
@@ -250,29 +258,37 @@ impl Backend {
                 self.workspace_index
                     .index_snapshot(&loader, document.value(), self.registry());
             drop(document);
-            self.index_loaded_in_background(loaded).await;
+            self.index_new_loads(loaded).await;
         }
     }
 
-    /// Refreshes all affected contexts before publishing each document once.
-    /// Direct loaders need fresh load diagnostics even if their imported value
-    /// metadata did not change, for example when a loaded file disappears.
+    /// Links the files at or under `paths` and their loaders again before
+    /// publishing each document once. Direct loaders need fresh load
+    /// diagnostics even if their imported value metadata did not change,
+    /// for example when a loaded file disappears.
     async fn refresh_context_diagnostics(&self, paths: &[&Path]) {
-        self.index_loaded_in_background(Vec::new()).await;
-        let mut changed = self
-            .refresh_source_contexts()
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>();
-        for path in paths {
-            changed.extend(self.workspace_index.loaders_under(path));
-        }
-        self.publish_context_diagnostics(changed.into_iter().collect(), None)
-            .await;
+        let loaders = paths
+            .iter()
+            .flat_map(|path| self.workspace_index.loaders_under(path))
+            .collect::<Vec<_>>();
+        let origins = paths
+            .iter()
+            .flat_map(|path| self.workspace_index.files_under(path))
+            .chain(loaders.iter().cloned())
+            .collect::<Vec<_>>();
+        let mut changed = self.relink(&origins, Vec::new()).await;
+        changed.extend(loaders);
+        self.publish_context_diagnostics(changed, None).await;
     }
 
     /// Re-index the open documents and what they load, restoring the files
     /// they need after others left the index.
     async fn reindex_open_documents(&self) {
+        let open = self
+            .documents
+            .iter()
+            .map(|document| document.key().clone())
+            .collect::<Vec<_>>();
         let loaded = self
             .documents
             .iter()
@@ -284,7 +300,7 @@ impl Backend {
                 )
             })
             .collect();
-        self.index_loaded_in_background(loaded).await;
+        self.relink_and_publish(&open, loaded).await;
     }
 
     /// Drop the closed files at or under `path` from the index.
@@ -309,7 +325,7 @@ impl Backend {
             .any(|root| path.starts_with(root))
         {
             let limits = self.settings.snapshot().workspace;
-            self.index_loaded_in_background(self.workspace_index.sources_under(path, limits))
+            self.index_new_loads(self.workspace_index.sources_under(path, limits))
                 .await;
         }
         self.refresh_loaders_of(path).await;
@@ -339,7 +355,7 @@ impl Backend {
             .filter_map(|file| moves.destination(&file))
             .filter(|file| !self.documents.contains_key(file))
             .collect();
-        self.index_loaded_in_background(moved).await;
+        self.index_new_loads(moved).await;
         for path in origins.iter().chain(&destinations) {
             self.refresh_loaders_of(path).await;
         }
@@ -834,7 +850,8 @@ impl Backend {
             init_file.snapshot(),
             self.registry(),
         );
-        self.index_loaded_in_background(loaded).await;
+        self.relink_and_publish(&[init_file.uri().clone()], loaded)
+            .await;
         self.publish_init_file_diagnostics(init_file).await;
     }
 
@@ -1057,8 +1074,7 @@ impl Backend {
         ));
         self.document_versions.insert(uri.clone(), params.version);
         self.documents.insert(uri.clone(), document);
-        self.index_loaded_in_background(loaded).await;
-        let refreshed = self.refresh_source_contexts();
+        let refreshed = self.relink(std::slice::from_ref(&uri), loaded).await;
         self.adopt_started_init_file(&started).await;
         if let Some(document) = self.documents.get(&uri) {
             self.publish_document_diagnostics(uri.clone(), document.value())
@@ -1070,9 +1086,11 @@ impl Backend {
 
     /// Apply the client's edits to the open document `uri` as of `version`,
     /// analyze it again against the session start it was last linked with,
-    /// and publish its diagnostics. Other files see the edit once it is
-    /// saved; only an edit changing what this document's own session starts
-    /// with (its loads, init file or file properties) links it again now.
+    /// and publish its diagnostics. An edit the client already followed with
+    /// another one, before any request could read it, is not analyzed. Other
+    /// files see the edit once it is saved; only an edit changing what this
+    /// document's own session starts with (its loads, init file or file
+    /// properties) links it again now.
     async fn on_change(
         &self,
         uri: Url,
@@ -1083,16 +1101,48 @@ impl Backend {
             "document.change",
             serde_json::json!({"uri": uri, "version": version, "changes": changes.len()}),
         );
-        self.document_versions.insert(uri.clone(), version);
+        let job = {
+            let Some(document) = self.documents.get(&uri) else {
+                return;
+            };
+            let edited = match self.unanalyzed_sources.remove(&uri) {
+                Some((_, source)) => source.edited(&changes),
+                None => document.source().edited(&changes),
+            };
+            let Some(source) = edited else {
+                return;
+            };
+            self.document_versions.insert(uri.clone(), version);
+            if !self.order.needs_analysis(&uri, version) {
+                self.unanalyzed_sources.insert(uri.clone(), source);
+                return;
+            }
+            (source.text() != document.text()).then(|| document.revision_job(source))
+        };
+        if let Some(job) = job {
+            self.revise(&uri, job).await;
+        }
+        if let Some(document) = self.documents.get(&uri) {
+            self.publish_document_diagnostics(uri.clone(), document.value())
+                .await;
+        }
+    }
+
+    /// Replace the open document `uri` with the revision `job` analyzes off
+    /// the session task, and keep its index entry current. A revision that
+    /// changes what the document's own session starts with (its loads, init
+    /// file or file properties) links the document again.
+    async fn revise(&self, uri: &Url, job: impl FnOnce() -> DocumentSnapshot + Send + 'static) {
+        let revision = task::spawn_blocking(job)
+            .await
+            .expect("document analysis task panicked");
         let relinked_loads = {
-            let Some(mut document) = self.documents.get_mut(&uri) else {
+            let Some(mut document) = self.documents.get_mut(uri) else {
                 return;
             };
             let properties = document.properties();
-            if document.apply_changes(&changes).is_none() {
-                return;
-            }
-            let previous_loads = self.workspace_index.loads_of(&uri);
+            *document = revision;
+            let previous_loads = self.workspace_index.loads_of(uri);
             let library = self.library.snapshot();
             let library_file = uri.to_file_path().ok().is_some_and(|path| {
                 library
@@ -1102,12 +1152,12 @@ impl Backend {
             });
             let loads = if !library_file || !self.registry().has_catalog() {
                 self.workspace_index
-                    .index_snapshot(&uri, document.value(), self.registry())
+                    .index_snapshot(uri, document.value(), self.registry())
             } else {
                 Vec::new()
             };
             let start =
-                self.session_registry(&uri, document.init_file_directive(), document.properties());
+                self.session_registry(uri, document.init_file_directive(), document.properties());
             (loads != previous_loads
                 || properties != document.properties()
                 || start.init_file() != document.object_registry().init_file())
@@ -1115,11 +1165,7 @@ impl Backend {
         };
         if let Some(loads) = relinked_loads {
             self.index_new_loads(loads).await;
-            self.restart_document_session(&uri).await;
-        }
-        if let Some(document) = self.documents.get(&uri) {
-            self.publish_document_diagnostics(uri.clone(), document.value())
-                .await;
+            self.restart_document_session(uri).await;
         }
     }
 
@@ -1164,29 +1210,52 @@ impl Backend {
         .expect("workspace indexing task panicked");
     }
 
-    /// Refresh user-source dependencies on open/save, sharing the open
-    /// document's facts. Installed sources are analyzed only when opened;
-    /// their dependencies stay out of the workspace index.
-    async fn index_loaded_in_background(&self, loaded: Vec<Url>) {
-        self.index_new_loads(loaded).await;
+    /// Link the workspace again around `origins`, whose text or files
+    /// changed: index the `unindexed` sources and what they load, then
+    /// analyze again each file linked with an origin whose context changed,
+    /// closed files from disk and open documents from their buffers. Files
+    /// not linked with an origin cannot see it and stay as they are. Returns
+    /// the open documents analyzed again.
+    async fn relink(&self, origins: &[Url], unindexed: Vec<Url>) -> Vec<Url> {
+        self.index_new_loads(unindexed).await;
+        let linked = self.workspace_index.linked_with(origins);
+        let closed = linked
+            .iter()
+            .filter(|file| !self.documents.contains_key(*file))
+            .cloned()
+            .collect::<Vec<_>>();
         let index = Arc::clone(&self.workspace_index);
         let registry = self.workspace_registry();
-        let open = self
-            .documents
-            .iter()
-            .map(|document| document.key().clone())
-            .collect();
-        task::spawn_blocking(move || index.refresh_closed_contexts(&registry, &open))
-            .await
-            .expect("workspace indexing task panicked");
-        refresh_if_changed(&self.semantic_tokens_refresh, &self.client, true);
+        let reanalyzed =
+            task::spawn_blocking(move || index.refresh_closed_contexts(&registry, &closed))
+                .await
+                .expect("workspace indexing task panicked");
+        let refreshed = self.refresh_source_contexts(&linked);
+        refresh_if_changed(
+            &self.semantic_tokens_refresh,
+            &self.client,
+            reanalyzed || !refreshed.is_empty(),
+        );
+        refreshed
     }
 
-    /// Reanalyzes open files against definitions supplied by their loaders and
-    /// sibling includes, preserving their own unsaved text and lexical scopes.
-    fn refresh_source_contexts(&self) -> Vec<Url> {
+    /// [`Self::relink`], publishing the documents it analyzed again and the
+    /// open exporters, for operations that publish no document of their own.
+    async fn relink_and_publish(&self, origins: &[Url], unindexed: Vec<Url>) {
+        let refreshed = self.relink(origins, unindexed).await;
+        self.publish_context_diagnostics(refreshed, None).await;
+    }
+
+    /// Reanalyzes the open documents among `linked` whose loaders and sibling
+    /// includes now supply other definitions, preserving their own unsaved
+    /// text and lexical scopes. Returns those analyzed again.
+    fn refresh_source_contexts(&self, linked: &HashSet<Url>) -> Vec<Url> {
         let mut refreshed = Vec::new();
-        for mut document in self.documents.iter_mut() {
+        for mut document in self
+            .documents
+            .iter_mut()
+            .filter(|document| linked.contains(document.key()))
+        {
             let registry = self.document_session_registry(document.key(), document.value());
             if document.restart_session(&registry) {
                 refreshed.push(document.key().clone());
@@ -1271,8 +1340,7 @@ impl Backend {
             document.insert(saved);
             loaded
         };
-        self.index_loaded_in_background(loaded).await;
-        let refreshed = self.refresh_source_contexts();
+        let refreshed = self.relink(std::slice::from_ref(&uri), loaded).await;
         if let Some(document) = self.documents.get(&uri) {
             self.publish_document_diagnostics(uri.clone(), document.value())
                 .await;
@@ -1599,7 +1667,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
-        let _update = self.workspace_updates.lock().await;
         self.on_open(TextDocumentItem {
             uri: params.text_document.uri,
             language_id: "macaulay2".to_string(),
@@ -1610,7 +1677,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
-        let _update = self.workspace_updates.lock().await;
         self.on_change(
             params.text_document.uri,
             params.text_document.version,
@@ -1620,12 +1686,10 @@ impl LanguageServer for Backend {
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        let _update = self.workspace_updates.lock().await;
         self.on_save(params.text_document.uri).await;
     }
 
     async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
-        let _update = self.workspace_updates.lock().await;
         self.client_settings.replace(params.settings.clone());
         let parsed = self.project_configuration();
         self.report_setting_problems(&parsed.problems).await;
@@ -1634,17 +1698,13 @@ impl LanguageServer for Backend {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
-        // Invalidate live queries and queued save results immediately; an
-        // earlier update may still hold the index lock while awaiting work.
         self.document_versions.remove(&uri);
         self.documents.remove(&uri);
-        let _update = self.workspace_updates.lock().await;
+        self.unanalyzed_sources.remove(&uri);
         // Re-index from disk so the workspace index reflects the saved file
         // rather than the last in-editor edit.
         self.reindex_from_disk(&uri);
-        self.workspace_index.rebuild_import_contexts();
-        self.publish_context_diagnostics(self.refresh_source_contexts(), None)
-            .await;
+        self.relink_and_publish(std::slice::from_ref(&uri), Vec::new()).await;
         // A closed init file is a workspace file again.
         if let Some(init_file) = self
             .init_files
@@ -1657,7 +1717,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
-        let _update = self.workspace_updates.lock().await;
         for change in params.changes {
             let Ok(path) = change.uri.to_file_path() else {
                 continue;
@@ -1694,7 +1753,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
-        let _update = self.workspace_updates.lock().await;
         let removed = params
             .event
             .removed
@@ -1724,7 +1782,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_create_files(&self, params: CreateFilesParams) {
-        let _update = self.workspace_updates.lock().await;
         for path in params
             .files
             .iter()
@@ -1735,7 +1792,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_delete_files(&self, params: DeleteFilesParams) {
-        let _update = self.workspace_updates.lock().await;
         for path in params
             .files
             .iter()
@@ -1751,7 +1807,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_rename_files(&self, params: RenameFilesParams) {
-        let _update = self.workspace_updates.lock().await;
         let moves = params.files.into_iter().collect::<FileMoves>();
         self.on_moved(&moves).await;
     }
@@ -2390,6 +2445,14 @@ fn server_info() -> ServerInfo {
 /// stack. The reservation is virtual; pages are committed only when touched.
 pub const RUNTIME_THREAD_STACK_BYTES: usize = 1 << 30;
 
+/// How many client messages the server handles at once. A message waiting
+/// for the notifications sent before it holds one of these places, and while
+/// all are taken the server reads nothing more from the client, not even a
+/// cancellation. An editor keeps a few requests in flight per visible buffer
+/// and edit, so this leaves room for dozens of edits queued behind an
+/// analysis, and bounds only a client that floods the server.
+pub const MAX_CONCURRENT_MESSAGES: usize = 64;
+
 /// Starts the stdio language server and runs until the protocol session ends.
 ///
 /// Catalog failures are reported on stderr; the session continues with source analysis.
@@ -2425,13 +2488,19 @@ async fn serve() {
     let session_end = SessionEnd::default();
     let stdin = ClientInput::new(io::stdin(), session_end.clone());
     let stdout = io::stdout();
-    let (service, socket) = LspService::new(Backend::new);
+    let order = Arc::new(MessageOrder::default());
+    let (service, socket) = LspService::new({
+        let order = Arc::clone(&order);
+        |client| Backend::new(client, order)
+    });
     let service = ExitNotificationService::new(
-        TypeHierarchyCapabilityService::new(service),
+        TypeHierarchyCapabilityService::new(OrderedService::new(service, order)),
         session_end.clone(),
     );
     tokio::select! {
-        () = Server::new(stdin, stdout, socket).serve(service) => {}
+        () = Server::new(stdin, stdout, socket)
+            .concurrency_level(MAX_CONCURRENT_MESSAGES)
+            .serve(service) => {}
         () = session_end.ended() => {}
     }
     telemetry::summary();

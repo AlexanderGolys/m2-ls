@@ -315,10 +315,12 @@ impl Tool {
                         .is_ok_and(|path| sources.package_of_source_file(&path).is_none())
             });
             index.rebuild_import_contexts();
-            index.refresh_closed_contexts(
-                &directed,
-                &std::collections::HashSet::from([uri.clone()]),
-            );
+            let linked = index
+                .linked_with(std::slice::from_ref(&uri))
+                .into_iter()
+                .filter(|file| file != &uri)
+                .collect::<Vec<_>>();
+            index.refresh_closed_contexts(&directed, &linked);
             document.restart_session(&index.context_registry(&uri, &directed));
         }
         let diagnostics = visible_diagnostics(

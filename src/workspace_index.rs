@@ -256,7 +256,7 @@ impl<T: WorkspaceDefinitionKnowledge + ?Sized> WorkspaceDefinitionKnowledge for 
 #[derive(Debug, Default)]
 pub struct WorkspaceIndex {
     /// Shared object and namespace relations retained from the indexed analysis.
-    hierarchies_by_file: DashMap<Url, HierarchySnapshot>,
+    hierarchies_by_file: DashMap<Url, Arc<HierarchySnapshot>>,
     /// The top-level bindings of every indexed file, by name.
     definitions_by_name: DashMap<ObjectName, Vec<DefLocation>>,
     /// The bound functions and method installations of every indexed file, by
@@ -386,7 +386,11 @@ impl WorkspaceIndex {
     pub fn context_registry(&self, file: &Url, registry: &ObjectRegistry) -> ObjectRegistry {
         let limits = self.import_context_limits(file);
         let inherited = self.inherited_context_limits(file);
-        let snapshots = self.hierarchy_snapshots();
+        let snapshots = self
+            .hierarchies_by_file
+            .iter()
+            .map(|entry| (entry.key().clone(), Arc::clone(entry.value())))
+            .collect::<HashMap<_, _>>();
         let objects = snapshots
             .values()
             .flat_map(|snapshot| snapshot.source.objects.iter())
@@ -521,38 +525,81 @@ impl WorkspaceIndex {
             })
     }
 
-    /// Reanalyzes closed sources until their imported type identities stabilize.
-    /// Open buffers and initialization snapshots retain their authoritative text
-    /// and are refreshed by their owning sessions instead.
-    pub fn refresh_closed_contexts(&self, registry: &ObjectRegistry, open: &HashSet<Url>) {
-        let sources = self
-            .indexed_file_uris()
-            .into_iter()
-            .filter(|file| !open.contains(file) && !self.is_init_file(file))
-            .filter_map(|file| {
-                let text = fs::read_to_string(file.to_file_path().ok()?).ok()?;
-                Some((file, text))
-            })
+    /// Analyzes the `closed` sources again whose context changed since they
+    /// were analyzed, until their imported type identities stabilize: a
+    /// fragment's new class can change the context of its loader, and back.
+    /// A file is read from disk only when it is analyzed again; init files
+    /// keep the analysis their own session gives them. Returns whether any
+    /// file was analyzed again.
+    pub fn refresh_closed_contexts(&self, registry: &ObjectRegistry, closed: &[Url]) -> bool {
+        let closed = closed
+            .iter()
+            .filter(|file| !self.is_init_file(file))
             .collect::<Vec<_>>();
-        let mut previous: HashMap<Url, ObjectRegistry> = HashMap::new();
+        let mut reanalyzed = false;
         loop {
             let mut changed = false;
-            for (file, text) in &sources {
+            for file in &closed {
                 let context = self.context_registry(file, registry);
-                if previous
-                    .get(file)
-                    .is_some_and(|old| old.same_source_context(&context))
+                if self
+                    .hierarchies_by_file
+                    .get(*file)
+                    .is_some_and(|snapshot| snapshot.session_start.same_session_start(&context))
                 {
                     continue;
                 }
-                self.index_source(file, text, &context);
-                previous.insert(file.clone(), context);
+                let Ok(text) = file
+                    .to_file_path()
+                    .and_then(|path| fs::read_to_string(path).map_err(drop))
+                else {
+                    continue;
+                };
+                self.index_source(file, &text, &context);
                 changed = true;
             }
             if !changed {
-                break;
+                return reanalyzed;
+            }
+            reanalyzed = true;
+        }
+    }
+
+    /// The indexed files linked with `files` by loads, package imports and
+    /// init files, in either direction, `files` included: the only files
+    /// whose context can change when theirs does. Visibility follows these
+    /// edges alone, so files outside never see each other's names.
+    pub fn linked_with(&self, files: &[Url]) -> HashSet<Url> {
+        let mut neighbours: HashMap<Url, Vec<Url>> = HashMap::new();
+        let edges = self
+            .loads_by_file
+            .iter()
+            .flat_map(|entry| {
+                entry
+                    .value()
+                    .iter()
+                    .map(|loaded| (entry.key().clone(), loaded.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .chain(self.init_file_of_document.iter().flat_map(|entry| {
+                entry
+                    .value()
+                    .iter()
+                    .map(|init_file| (entry.key().clone(), init_file.clone()))
+                    .collect::<Vec<_>>()
+            }));
+        for (from, to) in edges {
+            neighbours.entry(from.clone()).or_default().push(to.clone());
+            neighbours.entry(to).or_default().push(from);
+        }
+        let mut linked = HashSet::new();
+        let mut pending = files.to_vec();
+        while let Some(file) = pending.pop() {
+            if linked.insert(file.clone()) {
+                pending.extend(neighbours.remove(&file).unwrap_or_default());
             }
         }
+        linked.retain(|file| self.is_indexed(file));
+        linked
     }
 
     /// The sources below `root` within the `limits`, nearest to `start`
@@ -887,7 +934,7 @@ impl WorkspaceIndex {
         self.hierarchies_by_file
             .iter()
             .map(|entry| {
-                let mut snapshot = entry.value().clone();
+                let mut snapshot = HierarchySnapshot::clone(entry.value());
                 snapshot.package_context = self
                     .package_of_loaded_file
                     .get(entry.key())
@@ -962,7 +1009,7 @@ impl WorkspaceIndex {
             snapshot.package_documentation().text_tags().to_vec(),
         );
         self.hierarchies_by_file
-            .insert(uri.clone(), HierarchySnapshot::new(snapshot, uri));
+            .insert(uri.clone(), Arc::new(HierarchySnapshot::new(snapshot, uri)));
         let initialization = snapshot
             .object_registry()
             .init_file()

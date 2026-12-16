@@ -11,6 +11,18 @@
   Source objects keep their identity across edits: a definition is named
   by its file, scope, name and assignment, no longer by the analysis run.
 
+- Saving, opening or closing a file analyzes again only the files linked
+  with it by loads, package imports and init files, and of those only the
+  ones whose imported definitions changed. `m2-lint` likewise analyzes only
+  the linted file's linked files, no longer the whole repository.
+
+- The server keeps the order the client sent its messages in: a request is
+  answered after the notifications sent before it took effect, so results
+  never reflect an older state than the client's. Edits the client already
+  followed with another one, before any request could read them, are applied
+  but not analyzed, and analysis runs off the message loop, so cancellations
+  and other requests are read while a buffer is analyzed.
+
 - Divergence is checked. An expression that always leaves, by `return`,
   `break`, `continue`, `throw`, a call of `error` or `exit`, or a loop
   without end, now reports what it keeps from running: E34

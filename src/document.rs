@@ -578,9 +578,7 @@ impl DocumentSnapshot {
     /// when its directive or the settings select another, or the file
     /// changed. Returns whether it was analyzed again.
     pub fn restart_session(&mut self, knowledge_provider: &ObjectRegistry) -> bool {
-        if knowledge_provider.init_file() == self.object_registry.init_file()
-            && knowledge_provider.same_source_context(&self.object_registry)
-        {
+        if knowledge_provider.same_session_start(&self.session_start) {
             return false;
         }
         let previous_sessions = self.take_sessions();
@@ -624,6 +622,12 @@ impl DocumentSnapshot {
     /// The text analyzed.
     pub fn text(&self) -> &str {
         SourceNavigation::text(self)
+    }
+
+    /// The registry the document's session started with, before its own
+    /// imports: what the workspace linked it with.
+    pub fn session_start(&self) -> &ObjectRegistry {
+        &self.session_start
     }
 
     /// The packages loaded in the document's session, its imports included, and

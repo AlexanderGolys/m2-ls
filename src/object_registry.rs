@@ -135,6 +135,10 @@ struct SourceBindingSignature {
     class: Option<TypeId>,
     /// Inheritance parent when the object is a type.
     parent: Option<TypeId>,
+    /// Result class a callable documents with `TypicalValue`.
+    typical_value: Option<TypeId>,
+    /// Package whose dictionary holds the object.
+    package: ObjectId,
     /// First position at which an explicit import supplies the value.
     effective_from: Position,
 }
@@ -249,6 +253,10 @@ impl ObjectRegistry {
                 object: record.id.clone(),
                 class: record.class_id.clone(),
                 parent: record.type_info().and_then(|ty| ty.parent.clone()),
+                typical_value: record
+                    .callable()
+                    .and_then(|callable| callable.typical_value.clone()),
+                package: record.package.clone(),
                 effective_from,
             });
             context
@@ -284,6 +292,13 @@ impl ObjectRegistry {
     /// positions, and see the same source facts.
     pub fn same_environment(&self, other: &Self) -> bool {
         self.packages == other.packages && self.same_source_context(other)
+    }
+
+    /// Whether a session started with either registry runs the same init
+    /// file in the same environment, so analyzing a file again with the
+    /// other one would find nothing new.
+    pub fn same_session_start(&self, other: &Self) -> bool {
+        self.init_file == other.init_file && self.same_environment(other)
     }
 
     /// Load the package `name` from the start of the source; returns whether

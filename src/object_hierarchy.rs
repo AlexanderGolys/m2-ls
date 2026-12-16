@@ -987,6 +987,10 @@ pub struct HierarchySnapshot {
     pub source: ObjectHierarchy,
     /// Package visibility of this file, sharing the immutable catalog.
     pub registry: ObjectRegistry,
+    /// The registry the file's session started with: its init file and the
+    /// source facts the workspace linked it with. A file is analyzed again
+    /// only when the workspace would now start it differently.
+    pub session_start: ObjectRegistry,
     /// Package lookup order, highest precedence first.
     pub packages: Vec<String>,
     /// Package session inherited by a file loaded inside a package declaration.
@@ -1011,6 +1015,7 @@ impl HierarchySnapshot {
                 .map(|import| import.package.name().to_string())
                 .collect(),
             registry: document.object_registry().clone(),
+            session_start: document.session_start().clone(),
             packages: document
                 .object_registry()
                 .loaded_packages_at(pos_max!())
