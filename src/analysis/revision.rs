@@ -162,6 +162,7 @@ impl Analysis {
             argument_lambda_classes: registry.argument_lambda_classes.clone(),
             rewritten_names: HashSet::new(),
             assignment_facts: registry.assignment_facts.clone(),
+            imported_symbols: registry.imported_symbols.clone(),
             pending_source_semantic_roles: Vec::new(),
             source_semantic_tokens: registry.source_semantic_tokens.clone(),
             source_types,
@@ -182,6 +183,9 @@ impl Analysis {
             .argument_lambda_classes
             .retain(|lambda, _| key_before(lambda));
         prefix.assignment_facts.retain(|fact| before(&fact.span));
+        prefix
+            .imported_symbols
+            .retain(|import| before(&import.target));
         prefix
             .source_semantic_tokens
             .retain(|token| token.span.bytes().start < end_byte);

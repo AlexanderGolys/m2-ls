@@ -1515,6 +1515,44 @@ async fn library_definitions_ignore_catalog_references_and_search_late_sources()
     }
 }
 
+/// `importFrom` binds a package's unexported symbol, which no catalog
+/// records, so the name is bound and defined in the package's sources.
+#[tokio::test]
+async fn imported_private_symbols_are_defined_in_package_sources() {
+    let library = LibraryFixture::new();
+    std::fs::write(
+        library
+            .root
+            .join("usr-dist/common/share/Macaulay2/Core/betti.m2"),
+        "lprec = x -> x\n",
+    )
+    .expect("private definition source");
+    let source = "importFrom_Core {\"lprec\"}\nlprec symbol ^ < 1\n";
+    let workspace = TestWorkspace::new(source);
+    let mut server = LspProcess::spawn().await;
+    server
+        .initialize_with_options(&workspace.root_uri(), library.sources_settings(true))
+        .await;
+    let diagnostics = server.open_document(&workspace.uri, source).await;
+    assert!(
+        !diagnostics.to_string().contains("no binding"),
+        "an imported name is bound: {diagnostics}"
+    );
+    for occurrence in 0..2 {
+        assert_eq!(
+            locations_at(
+                &mut server,
+                "textDocument/definition",
+                &workspace.uri,
+                position(source, "lprec", occurrence),
+            )
+            .await,
+            vec![(library.uri("Core/betti.m2"), 0)],
+        );
+    }
+    server.shutdown().await;
+}
+
 #[tokio::test]
 async fn standard_only_semantic_tokens_apply_live_with_a_refresh() {
     let source = "clearAll\nQQ[x]\n";

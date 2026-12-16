@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `importFrom` and `exportFrom` bind the names they import, as
+  `importFrom_Core {"lprec"}` binds `lprec`, in all their forms:
+  `importFrom_P names`, `importFrom(P, names)`, with `P` a package or its
+  name string and `names` one string or a list. An imported name is no
+  longer reported as an unbound symbol, and definition on it or on its
+  string jumps to where the package's sources define it, also for symbols
+  the package does not export.
+
 - `S36 prefer-import-from` flags a statement binding a package's
   unexported symbol's value to its own name,
   `precedence := value Core#"private dictionary"#"precedence"`, and fixes

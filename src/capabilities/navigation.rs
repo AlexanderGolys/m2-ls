@@ -201,6 +201,19 @@ fn goto_symbol_response(
         }
     }
 
+    let imported_definitions = |position| {
+        let import = document.analysis().imported_symbol_at(position)?;
+        let locations = library.locations(uri, Some(import.package.clone()), |sources| {
+            sources.definitions(import.name.name(), uri)
+        });
+        locations_response(locations)
+    };
+    if let NavigationTarget::Definition = target {
+        if let Some(response) = imported_definitions(position) {
+            return Some(response);
+        }
+    }
+
     let node_text = if let Some(mention) = mention.as_ref() {
         mention.name(document.text())
     } else {
@@ -216,6 +229,12 @@ fn goto_symbol_response(
             .or_else(|| document.future_assignment_binding_at(node_text, position)),
     };
     if let Some(binding) = local_binding {
+        // An imported name is defined where its package's sources define it.
+        if let NavigationTarget::Definition = target {
+            if let Some(response) = imported_definitions(binding.range.start) {
+                return Some(response);
+            }
+        }
         let ranges = match target {
             NavigationTarget::Declaration => vec![binding.range],
             NavigationTarget::Definition => binding

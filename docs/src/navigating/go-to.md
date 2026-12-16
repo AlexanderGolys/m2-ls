@@ -58,6 +58,12 @@ implementation on `det` lists its installations across the loaded packages.
 Inside a library file, the package's private names resolve too. A package's
 files are read the first time a jump needs them.
 
+A name `importFrom` brings in resolves the same way, exported or not: after
+`importFrom_Core {"lprec"}`, definition on `lprec`, or on the `"lprec"` string
+itself, jumps to where Core's sources assign it. `exportFrom` imports alike.
+The import binds the name, so it is no longer an unbound symbol; its type is
+unknown when the catalog does not record it, as for Core's private names.
+
 Definition lookup searches through the package's source files for a binding.
 For example, `findSynonyms` resolves to its declaration in `document.m2`;
 the call in `syns := findSynonyms s` does not define it. Catalog locations

@@ -324,6 +324,31 @@ impl Analysis {
         );
     }
 
+    /// Records the names an `importFrom` or `exportFrom` call binds, with the
+    /// package whose symbols they are bound to.
+    fn record_symbol_import(
+        &mut self,
+        call: &ExprBinary,
+        source: &(impl SourceNavigation + ?Sized),
+    ) {
+        let Some(import) = SymbolImport::of(call) else {
+            return;
+        };
+        let Some(package) = import.package_name(source) else {
+            return;
+        };
+        for name in import.names {
+            let Some(content) = BindingFact::name_bytes(name, source) else {
+                continue;
+            };
+            self.registry.imported_symbols.push(ImportedSymbol {
+                name: ObjectName::new(&source.text()[content.clone()]),
+                package: package.clone(),
+                target: source.range_for_bytes(content),
+            });
+        }
+    }
+
     /// Enriches the binding state a symbol writes.
     fn enrich_symbol(
         &mut self,
@@ -558,6 +583,7 @@ where
                     .analysis
                     .record_install_method_call(call, self.source, &knowledge);
                 self.analysis.enrich_package_declaration(call, self.source);
+                self.analysis.record_symbol_import(call, self.source);
                 self.analysis
                     .bind_anonymous_ring_generators(call, self.source, &knowledge);
                 self.analysis

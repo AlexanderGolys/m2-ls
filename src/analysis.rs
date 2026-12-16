@@ -28,6 +28,7 @@ mod output_history;
 mod revision;
 mod ring;
 mod semantic_tokens;
+mod symbol_import;
 mod syntax_roles;
 mod typechecker;
 
@@ -35,6 +36,7 @@ pub use evaluation::Evaluator;
 pub use known_value::{KnownValue, MatrixShape};
 pub use output_history::{CellOutput, OutputHistory, OutputKnowledge, OutputReference};
 pub use ring::RingVariableError;
+pub use symbol_import::{ImportedSymbol, SymbolImport};
 
 use m2_syn::nodes::{
     Expr, ExprAssign, ExprBinary, ExprOption as OptionExpression, ExprQuote as QuoteExpression,
@@ -844,6 +846,8 @@ struct SemanticRegistry {
     rewritten_names: HashSet<ObjectName>,
     /// Source-ordered assignments used by later editor features.
     assignment_facts: Vec<AssignmentFact>,
+    /// The names `importFrom` and `exportFrom` calls bind, in source order.
+    imported_symbols: Vec<ImportedSymbol>,
     /// Roles collected before final token classification.
     pending_source_semantic_roles: Vec<(TextRange, SourceSemanticRole)>,
     /// Classified source spans retained for editor responses.
@@ -1313,6 +1317,15 @@ impl Analysis {
     /// Assignments retained for subsequent hints and semantic queries.
     pub fn assignment_facts(&self) -> &[AssignmentFact] {
         &self.registry.assignment_facts
+    }
+
+    /// The import binding the name whose string contains `position`, as
+    /// `importFrom_Core {"lprec"}` binds `lprec` inside its quotes.
+    pub fn imported_symbol_at(&self, position: Position) -> Option<&ImportedSymbol> {
+        self.registry
+            .imported_symbols
+            .iter()
+            .find(|import| import.target.contains_position(position))
     }
 
     /// Scope whose registered extent exactly matches the supplied range.

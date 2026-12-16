@@ -61,6 +61,7 @@ use m2_syn::visit::{self, Visit};
 use m2_syn::Spanned;
 use tower_lsp::lsp_types::{Position, Range as TextRange};
 
+use super::symbol_import::SymbolImport;
 use crate::macaulay2::Macaulay2Conventions;
 use crate::meta::BindingRole;
 use crate::node_metadata::SyntaxSnapshot;
@@ -115,6 +116,26 @@ pub struct BindingFact {
 }
 
 impl BindingFact {
+    /// The global `name` a top-level effect binds at `target`, such as an
+    /// assignment does.
+    fn global(
+        name: ObjectName,
+        target: TextRange,
+        value: Option<TextRange>,
+        definition: TextRange,
+    ) -> Self {
+        Self {
+            name,
+            target,
+            value,
+            definition,
+            role: BindingRole::Ordinary,
+            effect: BindingEffect::Assign,
+            scope: ROOT_SCOPE,
+            potential_export: true,
+        }
+    }
+
     /// The global a dynamically created binding makes, such as a ring
     /// generator bound when its ring is constructed, anchored on the typed
     /// `target` naming it.
@@ -140,51 +161,56 @@ impl BindingFact {
             _ => None,
         };
         let target = source.range_for_bytes(bytes);
-        Some(Self {
+        Some(Self::global(
             name,
             target,
-            value: None,
-            definition: definition.unwrap_or(target),
-            role: BindingRole::Ordinary,
-            effect: BindingEffect::Assign,
-            scope: ROOT_SCOPE,
-            potential_export: true,
-        })
+            None,
+            definition.unwrap_or(target),
+        ))
     }
 
-    /// Where `newPackage "P"` anchors the binding of `P`: the text between
-    /// the quotes of its name string.
+    /// The text between the quotes of a nonempty string naming a global, as
+    /// `"P"` names the package `newPackage "P"` binds and `"x"` the symbol
+    /// `importFrom_P {"x"}` binds.
+    pub(super) fn name_bytes(
+        name: &Expr,
+        source: &(impl SourceNavigation + ?Sized),
+    ) -> Option<ByteRange> {
+        name.literal_content_bytes(source)
+            .filter(|content| !content.is_empty())
+    }
+
+    /// Where `newPackage "P"` anchors the binding of `P`.
     pub(super) fn package_name_bytes(
         call: &AdjacentExpr,
         source: &(impl SourceNavigation + ?Sized),
     ) -> Option<ByteRange> {
+        Self::name_bytes(Self::package_name(call)?, source)
+    }
+
+    /// The string `newPackage "P"` names its package with.
+    fn package_name(call: &AdjacentExpr) -> Option<&Expr> {
         if call.left.symbol_name() != Some(Macaulay2Conventions::PACKAGE_CONSTRUCTOR) {
             return None;
         }
-        let argument = call.right.arguments().into_iter().next()??;
-        argument
-            .literal_content_bytes(source)
-            .filter(|content| !content.is_empty())
+        call.right.arguments().into_iter().next()?
     }
 
-    /// The global binding `newPackage "P"` makes of `P`, anchored on the text
-    /// inside the name string.
-    fn package_declaration(
-        call: &AdjacentExpr,
+    /// The global a name string binds, anchored on the text between its
+    /// quotes.
+    fn named_global(
+        name: &Expr,
+        value: Option<TextRange>,
         definition: TextRange,
         source: &(impl SourceNavigation + ?Sized),
     ) -> Option<Self> {
-        let content = Self::package_name_bytes(call, source)?;
-        Some(Self {
-            name: ObjectName::new(source.text().get(content.clone())?),
-            target: source.range_for_bytes(content),
-            value: source.range_for_syntax(call),
+        let content = Self::name_bytes(name, source)?;
+        Some(Self::global(
+            ObjectName::new(source.text().get(content.clone())?),
+            source.range_for_bytes(content),
+            value,
             definition,
-            role: BindingRole::Ordinary,
-            effect: BindingEffect::Assign,
-            scope: ROOT_SCOPE,
-            potential_export: true,
-        })
+        ))
     }
 }
 
@@ -563,12 +589,22 @@ impl<'ast, Source: SourceNavigation + ?Sized> Visit<'ast> for TypedWalker<'_, So
         visit::visit_expr_assign(self, node);
     }
 
-    /// Juxtaposition covers calls such as `newPackage "P"`, which bind `P`.
+    /// Juxtaposition covers calls binding the globals their strings name:
+    /// `newPackage "P"` binds `P` to the new package, `importFrom_P {"x"}`
+    /// binds `x` to the symbol of `P`.
     fn visit_expr_binary(&mut self, node: &'ast AdjacentExpr) {
         if matches!(node.op, BinaryOperator::Space(_)) {
-            if let Some(fact) = BindingFact::package_declaration(node, self.definition, self.source)
-            {
-                self.bindings.push(fact);
+            let package = BindingFact::package_name(node).map(|name| (name, self.range_of(node)));
+            let imports = SymbolImport::of(node)
+                .into_iter()
+                .flat_map(|import| import.names)
+                .map(|name| (name, None));
+            for (name, value) in package.into_iter().chain(imports) {
+                if let Some(fact) =
+                    BindingFact::named_global(name, value, self.definition, self.source)
+                {
+                    self.bindings.push(fact);
+                }
             }
         }
         visit::visit_expr_binary(self, node);
