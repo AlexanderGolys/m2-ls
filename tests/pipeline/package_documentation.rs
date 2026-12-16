@@ -46,7 +46,8 @@ async fn export_coverage_is_scoped_to_direct_keys_in_the_owning_package() {
 }
 
 /// Loaded documentation and exemptions cover exports from both the entry point
-/// and source fragments; unrelated repository pages do not count.
+/// and source fragments; unrelated repository pages do not count. An edit to
+/// the documentation reaches the package file when it is saved.
 #[tokio::test]
 async fn loaded_documentation_covers_package_exports_across_files() {
     let main = "newPackage \"P\"\nexport {\"documented\", \"exempt\", \"missing\"}\nload \"implementation.m2\"\nbeginDocumentation()\nload \"documentation.m2\"\nendPackage \"P\"\n";
@@ -79,16 +80,43 @@ async fn loaded_documentation_covers_package_exports_across_files() {
         .unwrap()
         .contains("`fragmentMissing`"));
 
-    // Changing an open documentation buffer must update the exporting buffer.
+    // Editing an open documentation buffer updates the exporting buffer once
+    // the edit is saved: while typing, only the edited buffer is analyzed.
     let docs_uri = workspace.write_file("documentation.m2", docs);
     server.open_document(&docs_uri, docs).await;
+    // Opening links the buffer, republishing the exporting file.
+    while server
+        .wait_for_notification("textDocument/publishDiagnostics")
+        .await["params"]["uri"]
+        != workspace.uri
+    {}
+    let edited = format!("{docs}\ndocument {{Key => missing}}\n");
     server
         .notify(
             "textDocument/didChange",
             json!({
                 "textDocument": {"uri": docs_uri, "version": 2},
-                "contentChanges": [{"text": format!("{docs}\ndocument {{Key => missing}}\n")}]
+                "contentChanges": [{"text": edited}]
             }),
+        )
+        .await;
+    loop {
+        let report = server
+            .wait_for_notification("textDocument/publishDiagnostics")
+            .await;
+        assert_ne!(
+            report["params"]["uri"], workspace.uri,
+            "an unsaved edit must not republish other files"
+        );
+        if report["params"]["uri"] == docs_uri {
+            break;
+        }
+    }
+    workspace.write_file("documentation.m2", &edited);
+    server
+        .notify(
+            "textDocument/didSave",
+            json!({"textDocument": {"uri": docs_uri}}),
         )
         .await;
     loop {

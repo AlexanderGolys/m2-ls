@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Typing analyzes only the edited buffer. Other files, open or closed, see
+  an edit once it is saved; until then the buffer is analyzed against the
+  workspace as it was last linked. An edit that changes what the buffer
+  itself loads, or which init file it starts with, still links that buffer
+  right away. Before, every keystroke re-analyzed every indexed file of the
+  repository, which took seconds per edit and queued up while typing.
+  Source objects keep their identity across edits: a definition is named
+  by its file, scope, name and assignment, no longer by the analysis run.
+
 - Divergence is checked. An expression that always leaves, by `return`,
   `break`, `continue`, `throw`, a call of `error` or `exit`, or a loop
   without end, now reports what it keeps from running: E34

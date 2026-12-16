@@ -326,14 +326,11 @@ mod tests {
         };
         assert!(silenced_on(&document, 2));
         document
-            .apply_changes(
-                &[TextDocumentContentChangeEvent {
-                    range: Some(Range::new(Position::new(0, 0), Position::new(0, 0))),
-                    range_length: None,
-                    text: "before = 0\n".to_string(),
-                }],
-                &registry,
-            )
+            .apply_changes(&[TextDocumentContentChangeEvent {
+                range: Some(Range::new(Position::new(0, 0), Position::new(0, 0))),
+                range_length: None,
+                text: "before = 0\n".to_string(),
+            }])
             .expect("the edit is valid");
         assert!(silenced_on(&document, 3));
         assert!(!silenced_on(&document, 2));

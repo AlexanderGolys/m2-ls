@@ -29,7 +29,6 @@ use m2_syn::nodes::{Expr, ExprAssign, Symbol};
 use m2_syn::visit::{self, Visit};
 use std::collections::HashMap;
 use std::iter;
-use std::mem;
 use std::ops::BitOr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -128,6 +127,11 @@ pub struct DocumentSnapshot {
     /// The package sessions of the previous snapshot, whose analyses unchanged
     /// sessions reuse.
     previous_sessions: Mutex<Vec<PackageSession>>,
+    /// The registry the document's session starts with, as the workspace
+    /// last linked it: the init file, and the source facts of the files it
+    /// loads. A revision of the text is analyzed against it again, so typing
+    /// never waits for the workspace.
+    session_start: ObjectRegistry,
     /// The packages and source facts a package session starts from: the
     /// provider's, without an init file. A session keeps only the source facts
     /// its package exports.
@@ -255,8 +259,8 @@ impl DocumentSnapshot {
         Self::from_text_in_namespace(text, knowledge_provider, implied_properties, None)
     }
 
-    /// Parses source while retaining declaration identities when only its
-    /// environment changed. A changed syntax revision uses a new namespace.
+    /// The snapshot of `text`, a revision of the source whose objects live in
+    /// `namespace`, or of a source analyzed the first time when it is `None`.
     pub fn from_text_in_namespace(
         text: String,
         knowledge_provider: &ObjectRegistry,
@@ -436,6 +440,7 @@ impl DocumentSnapshot {
             // `check` and `installPackage` run the code with `-q`, which
             // skips the init file.
             session_knowledge: knowledge_provider.without_init_file(),
+            session_start: knowledge_provider.clone(),
         };
         if full {
             let _timing = crate::telemetry::Timing::start(
@@ -459,12 +464,7 @@ impl DocumentSnapshot {
     pub fn save_job(&self, knowledge: ObjectRegistry) -> impl FnOnce() -> Self + Send + 'static {
         let source = self.source.clone();
         let tree = self.tree.clone();
-        let previous = self.package_sessions.get().cloned().unwrap_or_else(|| {
-            self.previous_sessions
-                .lock()
-                .expect("session cache lock")
-                .clone()
-        });
+        let previous = self.reusable_sessions();
         let implied_properties = self.implied_properties;
         let namespace = Some(self.analysis.source_namespace());
         move || {
@@ -478,6 +478,75 @@ impl DocumentSnapshot {
                 namespace,
             )
         }
+    }
+
+    /// Prepares the analysis of `source`, the text after an edit, without
+    /// holding a document lock. It reparses incrementally and re-checks only
+    /// what [`LiveUpdate`] selects, against the session start the document
+    /// was analyzed with, unless the edit changed the file properties.
+    pub fn revision_job(&self, source: DocumentSource) -> impl FnOnce() -> Self + Send + 'static {
+        let previous_tree = self.tree.clone();
+        let previous_diagnostics = self.diagnostics.clone();
+        let previous_sessions = self.reusable_sessions();
+        let previous_properties = self.properties;
+        let implied_properties = self.implied_properties;
+        let session_start = self.session_start.clone();
+        let namespace = Some(self.analysis.source_namespace());
+        move || {
+            let mut parsing = crate::telemetry::Timing::start(
+                "document.parse",
+                serde_json::json!({"source_bytes": source.text().len(), "incremental": true}),
+            );
+            let tree = SyntaxSnapshot::parse(source.text(), Some(&previous_tree));
+            let reparsed = tree.changed_ranges().len();
+            parsing.record("reparsed_cells", reparsed);
+            parsing.record("reused_cells", tree.cells().len().saturating_sub(reparsed));
+            drop(parsing);
+            if implied_properties | FileProperties::collect(&tree) != previous_properties {
+                return Self::analyze(
+                    source,
+                    tree,
+                    &session_start,
+                    Vec::new(),
+                    true,
+                    implied_properties,
+                    namespace,
+                );
+            }
+            let mut revision = Self::analyze(
+                source,
+                tree,
+                &session_start,
+                previous_sessions,
+                false,
+                implied_properties,
+                namespace,
+            );
+            // The previous findings the update did not check again still hold;
+            // positions before the first change are the same in both revisions.
+            if let Some(update) =
+                LiveUpdate::of(&revision.analysis, &revision.tree, &revision.source)
+            {
+                revision
+                    .diagnostics
+                    .extend(previous_diagnostics.into_iter().filter(|diagnostic| {
+                        diagnostic.rule.code != diagnostics::catalog::UNUSED_BINDING.code
+                            && !update.rechecks_finding(&diagnostic.finding)
+                    }));
+            }
+            revision
+        }
+    }
+
+    /// The package sessions a successor snapshot reuses: those analyzed, or
+    /// else those this snapshot inherited.
+    fn reusable_sessions(&self) -> Vec<PackageSession> {
+        self.package_sessions.get().cloned().unwrap_or_else(|| {
+            self.previous_sessions
+                .lock()
+                .expect("session cache lock")
+                .clone()
+        })
     }
 
     /// Analyze the document again if its location now implies other
@@ -541,68 +610,13 @@ impl DocumentSnapshot {
             })
     }
 
-    /// Apply the client's `changes` in order and analyze the result, reparsing
-    /// incrementally and re-checking only what [`LiveUpdate`] selects,
-    /// unless the file properties changed. `None` when a change range lies
-    /// outside the text or parsing fails.
-    pub fn apply_changes(
-        &mut self,
-        changes: &[TextDocumentContentChangeEvent],
-        knowledge_provider: &ObjectRegistry,
-    ) -> Option<()> {
-        let mut source = DocumentSource::new(self.text().to_owned());
-        for change in changes {
-            if let Some(range) = change.range {
-                let bytes = source.bytes_for_range(range)?;
-                source.replace_range(bytes, &change.text);
-            } else {
-                source = DocumentSource::new(change.text.clone());
-            }
-        }
-        if source.text() == self.text() {
-            return Some(());
-        }
-        let mut parsing = crate::telemetry::Timing::start(
-            "document.parse",
-            serde_json::json!({"source_bytes": source.text().len(), "incremental": true}),
-        );
-        let tree = SyntaxSnapshot::parse(source.text(), Some(&self.tree));
-        let reparsed = tree.changed_ranges().len();
-        parsing.record("reparsed_cells", reparsed);
-        parsing.record("reused_cells", tree.cells().len().saturating_sub(reparsed));
-        drop(parsing);
-        let implied_properties = self.implied_properties;
-        if implied_properties | FileProperties::collect(&tree) != self.properties {
-            *self = Self::analyze(
-                source,
-                tree,
-                knowledge_provider,
-                Vec::new(),
-                true,
-                implied_properties,
-                None,
-            );
-            return Some(());
-        }
-        let previous_diagnostics = mem::take(&mut self.diagnostics);
-        let previous_sessions = self.take_sessions();
-        *self = Self::analyze(
-            source,
-            tree,
-            knowledge_provider,
-            previous_sessions,
-            false,
-            implied_properties,
-            None,
-        );
-        // The previous findings the update did not check again still hold;
-        // positions before the first change are the same in both revisions.
-        if let Some(update) = LiveUpdate::of(&self.analysis, &self.tree, &self.source) {
-            self.diagnostics
-                .extend(previous_diagnostics.into_iter().filter(|diagnostic| {
-                    diagnostic.rule.code != diagnostics::catalog::UNUSED_BINDING.code
-                        && !update.rechecks_finding(&diagnostic.finding)
-                }));
+    /// Apply the client's `changes` in order and analyze the result as
+    /// [`Self::revision_job`] does. `None` when a change range lies outside
+    /// the text.
+    pub fn apply_changes(&mut self, changes: &[TextDocumentContentChangeEvent]) -> Option<()> {
+        let source = self.source.edited(changes)?;
+        if source.text() != self.text() {
+            *self = self.revision_job(source)();
         }
         Some(())
     }
@@ -1295,14 +1309,11 @@ mod tests {
             DocumentSnapshot::from_text("value = 1\n".to_string(), &ObjectRegistry::default())
                 .expect("the document should parse");
         document
-            .apply_changes(
-                &[TextDocumentContentChangeEvent {
-                    range: Some(TextRange::new(Position::new(0, 8), Position::new(0, 9))),
-                    range_length: None,
-                    text: "\"text\"".to_string(),
-                }],
-                &ObjectRegistry::default(),
-            )
+            .apply_changes(&[TextDocumentContentChangeEvent {
+                range: Some(TextRange::new(Position::new(0, 8), Position::new(0, 9))),
+                range_length: None,
+                text: "\"text\"".to_string(),
+            }])
             .expect("the incremental change should parse");
 
         let binding = document
@@ -1332,7 +1343,7 @@ mod tests {
         };
 
         document
-            .apply_changes(&[edit(4, 17, "\nafter = 2")], &ObjectRegistry::default())
+            .apply_changes(&[edit(4, 17, "\nafter = 2")])
             .expect("an edit after the TEST block should parse");
         assert_eq!(
             document.package_sessions()[0].snapshot.text().trim(),
@@ -1340,7 +1351,7 @@ mod tests {
         );
 
         document
-            .apply_changes(&[edit(0, 0, "before = 0\n")], &ObjectRegistry::default())
+            .apply_changes(&[edit(0, 0, "before = 0\n")])
             .expect("an edit before the TEST block should parse");
         assert_eq!(
             document.package_sessions()[0].code.fragments[0].range.start,
@@ -1348,7 +1359,7 @@ mod tests {
         );
 
         document
-            .apply_changes(&[edit(3, 0, "second = 2\n")], &ObjectRegistry::default())
+            .apply_changes(&[edit(3, 0, "second = 2\n")])
             .expect("an edit inside the TEST block should parse");
         let test = &document.package_sessions()[0];
         assert!(test
@@ -1370,21 +1381,18 @@ mod snapshot_scheduling_tests {
             DocumentSnapshot::from_text("x = 1\ny = 2\n".into(), &knowledge).unwrap();
         let before = document.tree.clone();
         document
-            .apply_changes(
-                &[
-                    TextDocumentContentChangeEvent {
-                        range: Some(TextRange::new(pos!(0, 4), pos!(0, 5))),
-                        range_length: None,
-                        text: String::new(),
-                    },
-                    TextDocumentContentChangeEvent {
-                        range: Some(TextRange::new(pos!(0, 4), pos!(0, 4))),
-                        range_length: None,
-                        text: "1234".into(),
-                    },
-                ],
-                &knowledge,
-            )
+            .apply_changes(&[
+                TextDocumentContentChangeEvent {
+                    range: Some(TextRange::new(pos!(0, 4), pos!(0, 5))),
+                    range_length: None,
+                    text: String::new(),
+                },
+                TextDocumentContentChangeEvent {
+                    range: Some(TextRange::new(pos!(0, 4), pos!(0, 4))),
+                    range_length: None,
+                    text: "1234".into(),
+                },
+            ])
             .unwrap();
         assert_eq!(document.text(), "x = 1234\ny = 2\n");
         assert!(document.tree.cells()[1].shares_parse_with(&before.cells()[1]));
@@ -1403,14 +1411,11 @@ mod snapshot_scheduling_tests {
         let knowledge = ObjectRegistry::default();
         let mut document = DocumentSnapshot::from_text("value = 1\n".into(), &knowledge).unwrap();
         document
-            .apply_changes(
-                &[TextDocumentContentChangeEvent {
-                    range: None,
-                    range_length: None,
-                    text: "f = x -> (unused := x; x)\n".into(),
-                }],
-                &knowledge,
-            )
+            .apply_changes(&[TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: "f = x -> (unused := x; x)\n".into(),
+            }])
             .unwrap();
         assert!(!document
             .diagnostics()
@@ -1442,14 +1447,11 @@ mod snapshot_scheduling_tests {
         assert_eq!(codomain_lines(&document), vec![2]);
 
         document
-            .apply_changes(
-                &[TextDocumentContentChangeEvent {
-                    range: Some(TextRange::new(pos!(0, 9), pos!(0, 9))),
-                    range_length: None,
-                    text: " in the plane\n-- and space".into(),
-                }],
-                &knowledge,
-            )
+            .apply_changes(&[TextDocumentContentChangeEvent {
+                range: Some(TextRange::new(pos!(0, 9), pos!(0, 9))),
+                range_length: None,
+                text: " in the plane\n-- and space".into(),
+            }])
             .unwrap();
         assert_eq!(
             codomain_lines(&document),
@@ -1464,14 +1466,11 @@ mod snapshot_scheduling_tests {
         let mut document =
             DocumentSnapshot::from_text("x = (1 + )\ny = 2\n".into(), &knowledge).unwrap();
         document
-            .apply_changes(
-                &[TextDocumentContentChangeEvent {
-                    range: Some(TextRange::new(pos!(1, 4), pos!(1, 5))),
-                    range_length: None,
-                    text: "3".into(),
-                }],
-                &knowledge,
-            )
+            .apply_changes(&[TextDocumentContentChangeEvent {
+                range: Some(TextRange::new(pos!(1, 4), pos!(1, 5))),
+                range_length: None,
+                text: "3".into(),
+            }])
             .unwrap();
         assert!(document
             .diagnostics()

@@ -903,6 +903,14 @@ impl WorkspaceIndex {
             .collect()
     }
 
+    /// The identity namespace of the objects `uri` defines, kept for every
+    /// later revision of the file; `None` before it is first indexed.
+    pub fn source_namespace(&self, uri: &Url) -> Option<u64> {
+        self.hierarchies_by_file
+            .get(uri)
+            .map(|snapshot| snapshot.source_namespace)
+    }
+
     /// Whether `uri` is indexed, even when it could not be parsed.
     pub fn is_indexed(&self, uri: &Url) -> bool {
         self.loads_by_file.contains_key(uri)
@@ -915,16 +923,11 @@ impl WorkspaceIndex {
             "workspace.index_file",
             serde_json::json!({"uri": uri, "source_bytes": text.len()}),
         );
-        let namespace = self
-            .hierarchies_by_file
-            .get(uri)
-            .filter(|snapshot| snapshot.source_text.as_ref() == text)
-            .map(|snapshot| snapshot.source_namespace);
         let Some(snapshot) = DocumentSnapshot::from_text_in_namespace(
             text.to_string(),
             knowledge_provider,
             Default::default(),
-            namespace,
+            self.source_namespace(uri),
         ) else {
             self.remove_file(uri);
             self.loads_by_file.insert(uri.clone(), Vec::new());
@@ -1154,6 +1157,14 @@ impl WorkspaceIndex {
         });
         locations.dedup();
         locations
+    }
+
+    /// The files `uri` loads and the user packages it imports, as last indexed.
+    pub fn loads_of(&self, uri: &Url) -> Vec<Url> {
+        self.loads_by_file
+            .get(uri)
+            .map(|loads| loads.clone())
+            .unwrap_or_default()
     }
 
     /// The indexed files at or under `path`.

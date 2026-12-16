@@ -778,7 +778,8 @@ impl Metadata for BindingView<'_> {
 struct SourceTypeFacts {
     /// Stored semantic data indexed by the corresponding identity.
     data: HashMap<TypeId, TypeData>,
-    /// Distinguishes independently analyzed documents and embedded sessions.
+    /// The source the objects belong to: a file keeps its namespace across
+    /// revisions, while each embedded session is a source of its own.
     namespace: u64,
     /// Canonical runtime classes of source-created objects and type objects.
     classes: HashMap<ObjectId, TypeId>,
@@ -794,7 +795,7 @@ impl Default for SourceTypeFacts {
     }
 }
 
-/// Monotonic identities prevent source objects in different snapshots from colliding.
+/// Monotonic namespaces keep the objects of different sources apart.
 static NEXT_SOURCE_NAMESPACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Start and end UTF-16 coordinates used as a compact source-range lookup key.
@@ -1402,14 +1403,14 @@ impl Analysis {
         Self::new_in_namespace(syntax, source, knowledge, None)
     }
 
-    /// Identity namespace for declarations of this syntax revision. Context-only
-    /// reanalysis retains it so importing files keep referring to the same objects.
+    /// Identity namespace of the source's declarations. Later revisions of the
+    /// file keep it, so importing files go on referring to the same objects.
     pub fn source_namespace(&self) -> u64 {
         self.registry.source_types.namespace
     }
 
-    /// Analyzes a syntax revision using an existing declaration namespace, or
-    /// allocates one for new syntax when `namespace` is absent.
+    /// Analyzes a revision of a source in its `namespace`, or in a new one
+    /// for a source analyzed the first time.
     pub fn new_in_namespace(
         syntax: &SyntaxSnapshot,
         source: &(impl SourceNavigation + ?Sized),
@@ -1447,11 +1448,28 @@ impl Analysis {
         analysis
     }
 
-    /// Canonical identity of a value assigned to a source binding in this snapshot.
+    /// Canonical identity of a value assigned to a source binding: the file's
+    /// namespace, the binding's scope, its name with the number of earlier
+    /// bindings of that name in the scope, and the assignment. So the second
+    /// value of the file-level `A` is `$Source$7:0:A#0:1` in every revision
+    /// that keeps that definition, however the lines around it change.
     pub fn source_object_id(&self, binding: BindingId, state: usize) -> ObjectId {
+        let info = self
+            .binding(binding)
+            .expect("source objects belong to bindings of this analysis");
+        let ordinal = self.registry.bindings_by_name[&info.name]
+            .iter()
+            .take_while(|earlier| **earlier != binding)
+            .filter(|earlier| {
+                self.binding(**earlier)
+                    .is_some_and(|earlier| earlier.scope_idx == info.scope_idx)
+            })
+            .count();
         ObjectId::new(format!(
-            "$Source${}:{}:{state}",
-            self.registry.source_types.namespace, binding.0
+            "$Source${}:{}:{}#{ordinal}:{state}",
+            self.registry.source_types.namespace,
+            info.scope_idx,
+            info.name.name()
         ))
     }
 

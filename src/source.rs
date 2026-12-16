@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use tower_lsp::lsp_types::Position;
 use tower_lsp::lsp_types::Range as TextRange;
+use tower_lsp::lsp_types::TextDocumentContentChangeEvent;
 /// A zero-based line and UTF-8 byte column in source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourcePoint {
@@ -138,6 +139,22 @@ impl DocumentSource {
     pub fn replace_range(&mut self, bytes: ByteRange, replacement: &str) {
         self.text.replace_range(bytes, replacement);
         self.line_index = LineIndex::new(&self.text);
+    }
+
+    /// The text after the client's `changes`, applied in order, not yet
+    /// parsed. `None` when a change range lies outside the text it edits.
+    pub fn edited(&self, changes: &[TextDocumentContentChangeEvent]) -> Option<Self> {
+        let mut source = Self::new(self.text.clone());
+        for change in changes {
+            match change.range {
+                Some(range) => {
+                    let bytes = source.bytes_for_range(range)?;
+                    source.replace_range(bytes, &change.text);
+                }
+                None => source = Self::new(change.text.clone()),
+            }
+        }
+        Some(source)
     }
 }
 

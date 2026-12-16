@@ -1037,10 +1037,11 @@ impl Backend {
         let uri = params.uri;
         let implied_properties =
             FileProperties::implied_by_location(&uri, self.library.snapshot().source_resolver());
-        let Some(mut document) = DocumentSnapshot::from_text_with_implied_properties(
+        let Some(mut document) = DocumentSnapshot::from_text_in_namespace(
             params.text,
             &self.session_registry(&uri, None, implied_properties),
             implied_properties,
+            self.workspace_index.source_namespace(&uri),
         ) else {
             return;
         };
@@ -1068,7 +1069,10 @@ impl Backend {
     }
 
     /// Apply the client's edits to the open document `uri` as of `version`,
-    /// analyze it again, and publish its diagnostics.
+    /// analyze it again against the session start it was last linked with,
+    /// and publish its diagnostics. Other files see the edit once it is
+    /// saved; only an edit changing what this document's own session starts
+    /// with (its loads, init file or file properties) links it again now.
     async fn on_change(
         &self,
         uri: Url,
@@ -1080,17 +1084,15 @@ impl Backend {
             serde_json::json!({"uri": uri, "version": version, "changes": changes.len()}),
         );
         self.document_versions.insert(uri.clone(), version);
-        let (started, loaded) = {
+        let relinked_loads = {
             let Some(mut document) = self.documents.get_mut(&uri) else {
                 return;
             };
-            let registry = self.document_session_registry(&uri, document.value());
-            if document.apply_changes(&changes, &registry).is_none() {
+            let properties = document.properties();
+            if document.apply_changes(&changes).is_none() {
                 return;
             }
-            // An edit may select another init file.
-            let registry = self.document_session_registry(&uri, document.value());
-            document.restart_session(&registry);
+            let previous_loads = self.workspace_index.loads_of(&uri);
             let library = self.library.snapshot();
             let library_file = uri.to_file_path().ok().is_some_and(|path| {
                 library
@@ -1098,38 +1100,54 @@ impl Backend {
                     .package_of_source_file(&path)
                     .is_some()
             });
-            let loaded = if !library_file || !self.registry().has_catalog() {
+            let loads = if !library_file || !self.registry().has_catalog() {
                 self.workspace_index
                     .index_snapshot(&uri, document.value(), self.registry())
             } else {
                 Vec::new()
             };
-            (document.object_registry().init_file().clone(), loaded)
+            let start =
+                self.session_registry(&uri, document.init_file_directive(), document.properties());
+            (loads != previous_loads
+                || properties != document.properties()
+                || start.init_file() != document.object_registry().init_file())
+            .then_some(loads)
         };
-        self.index_loaded_in_background(loaded).await;
-        let refreshed = self.refresh_source_contexts();
-        self.adopt_started_init_file(&started).await;
-
+        if let Some(loads) = relinked_loads {
+            self.index_new_loads(loads).await;
+            self.restart_document_session(&uri).await;
+        }
         if let Some(document) = self.documents.get(&uri) {
             self.publish_document_diagnostics(uri.clone(), document.value())
                 .await;
         }
-        self.publish_context_diagnostics(refreshed, Some(&uri))
-            .await;
     }
 
-    /// Refresh user-source dependencies on open/save, sharing the open
-    /// document's facts. Installed sources are analyzed only when opened;
-    /// their dependencies stay out of the workspace index.
-    async fn index_loaded_in_background(&self, loaded: Vec<Url>) {
+    /// Analyze the open document `uri` again against the session start the
+    /// workspace now gives it, adopting the init file it starts with.
+    async fn restart_document_session(&self, uri: &Url) {
+        let started = {
+            let Some(mut document) = self.documents.get_mut(uri) else {
+                return;
+            };
+            let registry = self.document_session_registry(uri, document.value());
+            if document.restart_session(&registry) {
+                self.workspace_index
+                    .index_snapshot(uri, document.value(), self.registry());
+            }
+            document.object_registry().init_file().clone()
+        };
+        self.adopt_started_init_file(&started).await;
+    }
+
+    /// Index the `loaded` user sources not indexed yet, and the files they
+    /// load in turn, off the session task, then derive which packages each
+    /// loaded file runs in. Installed sources stay out of the workspace
+    /// index while the catalog describes them.
+    async fn index_new_loads(&self, loaded: Vec<Url>) {
         let index = Arc::clone(&self.workspace_index);
         let registry = self.workspace_registry();
         let library = self.library.snapshot();
-        let open = self
-            .documents
-            .iter()
-            .map(|document| document.key().clone())
-            .collect();
         task::spawn_blocking(move || {
             index.index_files_from_disk_where(loaded, &registry, |file| {
                 !registry.has_catalog()
@@ -1141,10 +1159,26 @@ impl Backend {
                     })
             });
             index.rebuild_import_contexts();
-            index.refresh_closed_contexts(&registry, &open);
         })
         .await
         .expect("workspace indexing task panicked");
+    }
+
+    /// Refresh user-source dependencies on open/save, sharing the open
+    /// document's facts. Installed sources are analyzed only when opened;
+    /// their dependencies stay out of the workspace index.
+    async fn index_loaded_in_background(&self, loaded: Vec<Url>) {
+        self.index_new_loads(loaded).await;
+        let index = Arc::clone(&self.workspace_index);
+        let registry = self.workspace_registry();
+        let open = self
+            .documents
+            .iter()
+            .map(|document| document.key().clone())
+            .collect();
+        task::spawn_blocking(move || index.refresh_closed_contexts(&registry, &open))
+            .await
+            .expect("workspace indexing task panicked");
         refresh_if_changed(&self.semantic_tokens_refresh, &self.client, true);
     }
 

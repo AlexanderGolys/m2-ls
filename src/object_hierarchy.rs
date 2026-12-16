@@ -981,11 +981,8 @@ impl TypeStore for ObjectHierarchy {
 /// A retained workspace file's source facts and its surrounding package environment.
 #[derive(Debug, Clone)]
 pub struct HierarchySnapshot {
-    /// Declaration namespace retained across context-only reanalysis.
+    /// Identity namespace of the file's objects, kept by its later revisions.
     pub source_namespace: u64,
-    /// Text of this revision, shared by cached hierarchy snapshots. Identity
-    /// reuse is limited to unchanged syntax, rather than changed declarations.
-    pub source_text: std::sync::Arc<str>,
     /// Source objects extracted from the existing analyzed snapshot.
     pub source: ObjectHierarchy,
     /// Package visibility of this file, sharing the immutable catalog.
@@ -1005,7 +1002,6 @@ impl HierarchySnapshot {
     pub fn new(document: &DocumentSnapshot, uri: &Url) -> Self {
         Self {
             source_namespace: document.analysis().source_namespace(),
-            source_text: std::sync::Arc::from(document.text()),
             source: ObjectHierarchy::source_document(document, uri),
             package_context: None,
             package_imports: document.imported_packages().to_vec(),
