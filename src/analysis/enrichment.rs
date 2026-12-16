@@ -7,7 +7,7 @@
 //! receiving its arguments. The pass follows generated fields from each
 //! assignment, lambda, and call it visits.
 
-use m2_syn::nodes::{BinaryOperator, Expr, ExprAssign, ExprBinary, ExprFunction, Symbol};
+use m2_syn::nodes::{BinaryOperator, Cell, Expr, ExprAssign, ExprBinary, ExprFunction, Symbol};
 use m2_syn::visit::{self, Visit};
 
 use super::first_pass::BindingFact;
@@ -21,17 +21,22 @@ use crate::syntax::{
 };
 
 impl Analysis {
-    /// Traverses typed syntax to enrich callable and binding type facts.
+    /// Traverses the cells starting at byte `start` or later to enrich
+    /// callable and binding type facts.
     pub(super) fn enrich_types(
         &mut self,
         source: &(impl SyntaxSource + ?Sized),
+        start: usize,
         knowledge_provider: &(impl PositionedTypeKnowledge + ?Sized),
     ) {
-        source.syntax().visit(&mut TypeEnricher {
-            analysis: self,
-            source,
-            knowledge_provider,
-        });
+        source.syntax().visit_from(
+            start,
+            &mut TypeEnricher {
+                analysis: self,
+                source,
+                knowledge_provider,
+            },
+        );
     }
 
     /// Types a lambda's parameters by the domains of the installations
@@ -517,6 +522,18 @@ where
     Source: SyntaxSource + ?Sized,
     Knowledge: PositionedTypeKnowledge + ?Sized,
 {
+    fn visit_cell(&mut self, node: &'ast Cell) {
+        if let Some(cell_start) = self.source.position_for_syntax(node) {
+            let registry = &mut self.analysis.registry;
+            registry.enrichment_marks.push(EnrichmentMark {
+                cell_start,
+                callables: registry.callable_objects.len(),
+                installations: registry.installations.len(),
+            });
+        }
+        visit::visit_cell(self, node);
+    }
+
     fn visit_expr_assign(&mut self, node: &'ast ExprAssign) {
         let scope_idx = self
             .source

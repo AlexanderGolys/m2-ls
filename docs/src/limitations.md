@@ -27,8 +27,10 @@ that also sets its boundary.
   package's environment. Computed imports and contradictory package contexts
   may leave a value unresolved.
 - **Other files see an edit when it is saved.** While you type, only the
-  edited buffer is analyzed again; the files linked with it pick the edit up
-  on save. See [when other files see an edit](navigating/workspace-files.md#updates).
+  edited statement and the statements after it are analyzed again; the
+  statements above it, function bodies included, and the files linked with
+  the buffer pick the edit up on save. See
+  [when other files see an edit](navigating/workspace-files.md#updates).
 - **Incomplete syntax reduces context.** While a construct is half typed, some
   semantic features may temporarily disappear and return when its shape is
   recognizable again.

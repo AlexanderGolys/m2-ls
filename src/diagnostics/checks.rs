@@ -114,10 +114,10 @@ pub struct DiagnosticInputs<'a> {
     pub documentation: &'a PackageDocumentation,
 }
 
-/// The findings a live update checks again after an edit: every one from the
-/// first changed cell on, which may depend on the edit, and before it every
-/// one in a function body, which runs at call time and so may depend on any
-/// later line. The document keeps its previous findings everywhere else.
+/// The findings a live update checks again after an edit: those of the
+/// edited cell and the cells after it, which it analyzed again. The cells
+/// before keep their previous findings until the document is analyzed whole,
+/// as on save, even in a function body reading a global the edit assigns.
 /// Editing the last line of
 ///
 /// ```m2
@@ -126,39 +126,26 @@ pub struct DiagnosticInputs<'a> {
 /// f ZZ := n -> n
 /// ```
 ///
-/// checks `f 3` in `h` again and keeps the finding on `x = f 3`.
+/// checks the installation again and keeps the findings on `h` and `x`.
+#[derive(Debug, Clone, Copy)]
 pub struct LiveUpdate<'a> {
-    /// Semantic facts of the updated revision.
-    analysis: &'a Analysis,
     /// Source coordinates of the updated revision.
     source: &'a DocumentSource,
-    /// The first byte of the first changed cell.
-    first_change: usize,
+    /// The length of the text the revision shares with its predecessor as
+    /// the same cells.
+    unchanged: usize,
 }
 
 impl<'a> LiveUpdate<'a> {
-    /// The update that produced `syntax` from its previous revision; `None`
-    /// when no cell changed, as after deleting whole cells, so that
-    /// everything is checked again.
-    pub fn of(
-        analysis: &'a Analysis,
-        syntax: &SyntaxSnapshot,
-        source: &'a DocumentSource,
-    ) -> Option<Self> {
-        let first_change = syntax.changed_ranges().first()?.start;
-        Some(Self {
-            analysis,
-            source,
-            first_change,
-        })
+    /// The update of `source` keeping the cells of its first `unchanged`
+    /// bytes, as [`SyntaxSnapshot::unchanged_prefix`] measures them.
+    pub fn after(source: &'a DocumentSource, unchanged: usize) -> Self {
+        Self { source, unchanged }
     }
 
     /// Whether the findings on the source `bytes` span are checked again.
     pub fn rechecks(&self, bytes: ByteRange) -> bool {
-        self.first_change < bytes.end
-            || self
-                .analysis
-                .runs_at_call_time(self.source.position_for_byte(bytes.start))
+        self.unchanged < bytes.end
     }
 
     /// Whether any range of `finding`, its notes included, is checked again.
@@ -171,23 +158,18 @@ impl<'a> LiveUpdate<'a> {
                     .is_none_or(|bytes| self.rechecks(bytes))
             })
     }
-
-    /// Whether some expression of the cell spanning `bytes` is checked again.
-    fn rechecks_cell(&self, bytes: ByteRange) -> bool {
-        self.analysis
-            .has_function_within(self.source.range_for_bytes(bytes.clone()))
-            || self.rechecks(bytes)
-    }
 }
 
 /// Every diagnostic spawned for one analyzed document: on each cell's
 /// expressions in source order, then on each method installation, then on the
 /// whole document, then on the package documentation it writes. A `live`
-/// update spawns only what its [`LiveUpdate`] checks again.
-pub fn collect(inputs: DiagnosticInputs<'_>, live: bool) -> Vec<M2Diagnostic> {
-    let update = live
-        .then(|| LiveUpdate::of(inputs.analysis, inputs.syntax, inputs.source))
-        .flatten();
+/// analysis skips the whole-document and documentation checks, and an
+/// `update` spawns only what it checks again.
+pub fn collect(
+    inputs: DiagnosticInputs<'_>,
+    live: bool,
+    update: Option<LiveUpdate<'_>>,
+) -> Vec<M2Diagnostic> {
     let mut diagnostics = spawn_all(inputs, live, update.as_ref());
     if let Some(update) = &update {
         diagnostics.retain(|diagnostic| update.rechecks_finding(&diagnostic.finding));
@@ -221,7 +203,7 @@ fn spawn_all(
         update,
     };
     for cell in syntax.cells() {
-        if update.is_some_and(|update| !update.rechecks_cell(cell.document_range())) {
+        if update.is_some_and(|update| !update.rechecks(cell.document_range())) {
             continue;
         }
         parse::spawn(cell, source, &mut sink);

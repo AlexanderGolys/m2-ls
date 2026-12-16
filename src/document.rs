@@ -79,6 +79,32 @@ impl<'ast> Visit<'ast> for LambdaRanges<'_> {
     }
 }
 
+/// What a document's analysis starts from.
+#[derive(Debug, Clone, Copy)]
+enum AnalysisBasis<'a> {
+    /// Nothing: the whole text is analyzed, its objects in the namespace,
+    /// or in a new one for a source analyzed the first time.
+    Fresh(Option<u64>),
+    /// The analysis of the previous revision, whose first `unchanged` bytes
+    /// hold the same cells: only the cells after them are analyzed again.
+    Revision {
+        /// The analysis of the previous revision.
+        previous: &'a Analysis,
+        /// The length of the text both revisions share as the same cells.
+        unchanged: usize,
+    },
+}
+
+impl AnalysisBasis<'_> {
+    /// The length of the text kept from the previous revision, for a revision.
+    fn unchanged(self) -> Option<usize> {
+        match self {
+            Self::Fresh(_) => None,
+            Self::Revision { unchanged, .. } => Some(unchanged),
+        }
+    }
+}
+
 /// One immutable source, syntax, and semantic-analysis snapshot served to LSP
 /// requests.
 #[derive(Debug)]
@@ -91,8 +117,9 @@ pub struct DocumentSnapshot {
     source: DocumentSource,
     /// The parse tree of the text, kept for incremental reparsing.
     tree: SyntaxSnapshot,
-    /// Bindings, scopes, inferred types and method installations of the text.
-    analysis: Analysis,
+    /// Bindings, scopes, inferred types and method installations of the text,
+    /// shared with the job analyzing the next revision.
+    analysis: Arc<Analysis>,
     /// The findings of the analysis and of the package sessions, before
     /// settings and suppressions filter them.
     diagnostics: Vec<M2Diagnostic>,
@@ -284,7 +311,7 @@ impl DocumentSnapshot {
             Vec::new(),
             true,
             implied_properties,
-            namespace,
+            AnalysisBasis::Fresh(namespace),
         ))
     }
 
@@ -311,7 +338,7 @@ impl DocumentSnapshot {
             Vec::new(),
             false,
             FileProperties::default(),
-            None,
+            AnalysisBasis::Fresh(None),
         ))
     }
 
@@ -320,7 +347,8 @@ impl DocumentSnapshot {
     /// the code of each of its package sessions against the same packages
     /// plus the session's, reusing the analysis of the unchanged
     /// `previous_sessions`. The file is analyzed with `implied_properties`
-    /// and those its directive comments declare.
+    /// and those its directive comments declare, from `basis`. A `full`
+    /// analysis runs the whole-document checks and the package sessions.
     fn analyze(
         source: DocumentSource,
         tree: SyntaxSnapshot,
@@ -328,7 +356,7 @@ impl DocumentSnapshot {
         previous_sessions: Vec<PackageSession>,
         full: bool,
         implied_properties: FileProperties,
-        namespace: Option<u64>,
+        basis: AnalysisBasis<'_>,
     ) -> Self {
         let mut source = source;
         source.register_syntax(&tree);
@@ -346,11 +374,14 @@ impl DocumentSnapshot {
             "document.analysis",
             serde_json::json!({"source_bytes": source.text().len(), "full": full}),
         );
-        let analysis = match namespace {
-            Some(namespace) => {
-                Analysis::new_in_namespace(typed_ast, &source, &knowledge, Some(namespace))
+        let analysis = match basis {
+            AnalysisBasis::Fresh(namespace) => {
+                Analysis::new_in_namespace(typed_ast, &source, &knowledge, namespace)
             }
-            None => Analysis::new_with_knowledge(typed_ast, &source, &knowledge),
+            AnalysisBasis::Revision {
+                previous,
+                unchanged,
+            } => previous.revised(unchanged, typed_ast, &source, &knowledge),
         };
         drop(analysis_timing);
         let documentation_timing = crate::telemetry::Timing::start(
@@ -377,6 +408,9 @@ impl DocumentSnapshot {
                 documentation: &package_documentation,
             },
             !full,
+            basis
+                .unchanged()
+                .map(|unchanged| LiveUpdate::after(&source, unchanged)),
         );
         drop(diagnostics_timing);
         let documentation_timing = crate::telemetry::Timing::start(
@@ -423,7 +457,7 @@ impl DocumentSnapshot {
             properties,
             source,
             tree,
-            analysis,
+            analysis: Arc::new(analysis),
             diagnostics,
             object_registry: knowledge,
             documentation,
@@ -475,23 +509,25 @@ impl DocumentSnapshot {
                 previous,
                 true,
                 implied_properties,
-                namespace,
+                AnalysisBasis::Fresh(namespace),
             )
         }
     }
 
     /// Prepares the analysis of `source`, the text after an edit, without
-    /// holding a document lock. It reparses incrementally and re-checks only
-    /// what [`LiveUpdate`] selects, against the session start the document
-    /// was analyzed with, unless the edit changed the file properties.
+    /// holding a document lock. It reparses incrementally and analyzes and
+    /// checks again only the edited cell and the cells after it, as
+    /// [`Analysis::revised`] and [`LiveUpdate`] select, against the session
+    /// start the document was analyzed with, unless the edit changed the file
+    /// properties.
     pub fn revision_job(&self, source: DocumentSource) -> impl FnOnce() -> Self + Send + 'static {
         let previous_tree = self.tree.clone();
+        let previous_analysis = Arc::clone(&self.analysis);
         let previous_diagnostics = self.diagnostics.clone();
         let previous_sessions = self.reusable_sessions();
         let previous_properties = self.properties;
         let implied_properties = self.implied_properties;
         let session_start = self.session_start.clone();
-        let namespace = Some(self.analysis.source_namespace());
         move || {
             let mut parsing = crate::telemetry::Timing::start(
                 "document.parse",
@@ -499,8 +535,10 @@ impl DocumentSnapshot {
             );
             let tree = SyntaxSnapshot::parse(source.text(), Some(&previous_tree));
             let reparsed = tree.changed_ranges().len();
+            let unchanged = tree.unchanged_prefix(&previous_tree);
             parsing.record("reparsed_cells", reparsed);
             parsing.record("reused_cells", tree.cells().len().saturating_sub(reparsed));
+            parsing.record("unchanged_bytes", unchanged);
             drop(parsing);
             if implied_properties | FileProperties::collect(&tree) != previous_properties {
                 return Self::analyze(
@@ -510,7 +548,7 @@ impl DocumentSnapshot {
                     Vec::new(),
                     true,
                     implied_properties,
-                    namespace,
+                    AnalysisBasis::Fresh(Some(previous_analysis.source_namespace())),
                 );
             }
             let mut revision = Self::analyze(
@@ -520,20 +558,20 @@ impl DocumentSnapshot {
                 previous_sessions,
                 false,
                 implied_properties,
-                namespace,
+                AnalysisBasis::Revision {
+                    previous: &previous_analysis,
+                    unchanged,
+                },
             );
             // The previous findings the update did not check again still hold;
             // positions before the first change are the same in both revisions.
-            if let Some(update) =
-                LiveUpdate::of(&revision.analysis, &revision.tree, &revision.source)
-            {
-                revision
-                    .diagnostics
-                    .extend(previous_diagnostics.into_iter().filter(|diagnostic| {
-                        diagnostic.rule.code != diagnostics::catalog::UNUSED_BINDING.code
-                            && !update.rechecks_finding(&diagnostic.finding)
-                    }));
-            }
+            let update = LiveUpdate::after(&revision.source, unchanged);
+            revision
+                .diagnostics
+                .extend(previous_diagnostics.into_iter().filter(|diagnostic| {
+                    diagnostic.rule.code != diagnostics::catalog::UNUSED_BINDING.code
+                        && !update.rechecks_finding(&diagnostic.finding)
+                }));
             revision
         }
     }
@@ -568,7 +606,7 @@ impl DocumentSnapshot {
             previous_sessions,
             true,
             implied_properties,
-            Some(self.analysis.source_namespace()),
+            AnalysisBasis::Fresh(Some(self.analysis.source_namespace())),
         );
         true
     }
@@ -589,7 +627,7 @@ impl DocumentSnapshot {
             previous_sessions,
             true,
             self.implied_properties,
-            Some(self.analysis.source_namespace()),
+            AnalysisBasis::Fresh(Some(self.analysis.source_namespace())),
         );
         true
     }

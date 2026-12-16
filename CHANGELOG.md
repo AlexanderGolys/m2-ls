@@ -11,6 +11,14 @@
   Source objects keep their identity across edits: a definition is named
   by its file, scope, name and assignment, no longer by the analysis run.
 
+- Typing analyzes again only the edited statement and the statements after
+  it; the analysis of the statements above is kept, since top-level code
+  runs in order and they read the same text. Their function bodies, which
+  may read a global the edit assigns, and the whole-document checks catch
+  up on save, when the buffer is analyzed whole. An edit at the end of a
+  file whose method calls take seconds to resolve no longer waits for the
+  rest of the file.
+
 - Saving, opening or closing a file analyzes again only the files linked
   with it by loads, package imports and init files, and of those only the
   ones whose imported definitions changed. `m2-lint` likewise analyzes only

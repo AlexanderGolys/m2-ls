@@ -231,7 +231,16 @@ pub struct SyntaxSnapshot {
 impl SyntaxSnapshot {
     /// Visits each successfully parsed cell using a generated syntax visitor.
     pub fn visit<'a>(&'a self, visitor: &mut (impl m2_syn::visit::Visit<'a> + ?Sized)) {
-        for cell in self.cells() {
+        self.visit_from(0, visitor);
+    }
+
+    /// Visits each successfully parsed cell starting at byte `start` or later.
+    pub fn visit_from<'a>(
+        &'a self,
+        start: usize,
+        visitor: &mut (impl m2_syn::visit::Visit<'a> + ?Sized),
+    ) {
+        for cell in self.cells_from(start) {
             if let Some(syntax) = cell.syntax() {
                 visitor.visit_cell(syntax);
             }
@@ -254,6 +263,31 @@ impl SyntaxSnapshot {
     /// Independently retained cell parses in document order.
     pub fn cells(&self) -> &[ParsedCell] {
         &self.cells
+    }
+
+    /// The cells starting at byte `start` or later, in document order.
+    pub fn cells_from(&self, start: usize) -> &[ParsedCell] {
+        &self.cells[self.cells.partition_point(|cell| cell.range.start < start)..]
+    }
+
+    /// The length of the text this revision shares with `previous` as the
+    /// same cells at the same places: everything before the first cell that
+    /// was reparsed, moved, inserted, or deleted. Typing in the third of
+    /// `a = 1\nb = 2\nc = 3\n` leaves the first two cells, 12 bytes, shared.
+    pub fn unchanged_prefix(&self, previous: &Self) -> usize {
+        let start = |syntax: &Self, index: usize| {
+            syntax
+                .cells
+                .get(index)
+                .map_or(syntax.source.len(), |cell| cell.range.start)
+        };
+        let diverging = self
+            .cells
+            .iter()
+            .zip(previous.cells.iter())
+            .position(|(cell, old)| cell.range != old.range || !Arc::ptr_eq(&cell.data, &old.data))
+            .unwrap_or(self.cells.len().min(previous.cells.len()));
+        start(self, diverging).min(start(previous, diverging))
     }
     /// Cells touching a byte interval, including either boundary for cursor queries.
     ///

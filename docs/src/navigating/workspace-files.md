@@ -52,9 +52,21 @@ static package environment.
 ## When other files see an edit { #updates }
 
 While you type, only the buffer you edit is analyzed again, against what the
-other files supplied when it was last linked. The rest of the workspace sees
+other files supplied when it was last linked, and within it only the edited
+statement and the statements after it: top-level code runs in order, so the
+statements above read the same text as before. The rest of the workspace sees
 the edit once you **save** it: the package entry point, the fragments it
 loads after this one, and every other open buffer linked with it.
+
+```m2
+f = n -> g n       -- keeps what it knew of g until you save
+x = f 3
+g = n -> n + 1     -- typing here analyzes this line and the ones below
+```
+
+A function body runs when it is called, after any later line, so what it
+reads of a global assigned further down, its tokens, hovers and diagnostics,
+is brought up to date on save, when the whole buffer is analyzed again.
 
 ```m2,pane="Markup/types.m2"
 Node = new Type of HashTable    -- rename it to Element and save:

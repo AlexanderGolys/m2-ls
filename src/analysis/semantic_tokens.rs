@@ -28,19 +28,24 @@ use crate::syntax::{
 };
 
 impl Analysis {
-    /// Collects the source semantic tokens of every cell.
+    /// Collects the source semantic tokens of the cells starting at byte
+    /// `start` or later, after those of the cells before.
     pub(super) fn collect_semantics(
         &mut self,
         source: &(impl SyntaxSource + ?Sized),
+        start: usize,
         knowledge_provider: &(impl PositionedTypeKnowledge + ?Sized),
     ) {
-        source.syntax().visit(&mut SemanticRoles {
-            analysis: self,
-            source,
-            knowledge_provider,
-            option_tables: Vec::new(),
-            call_option_keys: HashSet::new(),
-        });
+        source.syntax().visit_from(
+            start,
+            &mut SemanticRoles {
+                analysis: self,
+                source,
+                knowledge_provider,
+                option_tables: Vec::new(),
+                call_option_keys: HashSet::new(),
+            },
+        );
         let mut symbols = SymbolTokens {
             analysis: self,
             source,
@@ -50,7 +55,7 @@ impl Analysis {
             symbol_starts: HashSet::new(),
             merged: Vec::new(),
         };
-        source.syntax().visit(&mut symbols);
+        source.syntax().visit_from(start, &mut symbols);
         let SymbolTokens {
             mut tokens,
             symbol_starts,
@@ -64,7 +69,7 @@ impl Analysis {
             merged: &merged,
             tokens: Vec::new(),
         };
-        for cell in source.syntax().cells() {
+        for cell in source.syntax().cells_from(start) {
             lexical.comments(cell.trivia());
             if let Some(syntax) = cell.syntax() {
                 lexical.stream(&syntax.to_token_stream());
@@ -72,7 +77,7 @@ impl Analysis {
         }
         tokens.extend(lexical.tokens);
         tokens.sort_by_key(|token| token.span.bytes().start);
-        self.registry.source_semantic_tokens = tokens;
+        self.registry.source_semantic_tokens.extend(tokens);
         self.registry.pending_source_semantic_roles.clear();
     }
 

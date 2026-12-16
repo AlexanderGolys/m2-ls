@@ -188,7 +188,8 @@ impl BindingFact {
     }
 }
 
-/// Runs the first pass over `syntax`.
+/// Runs the first pass over the cells of `syntax` starting at byte `start`
+/// or later, adding their scopes to `scopes`, the tree of the cells before.
 ///
 /// Every collected [`BindingFact`] is handed to `collect` in source order,
 /// together with the complete scope tree, so the consumer may look up scopes
@@ -196,11 +197,13 @@ impl BindingFact {
 /// returned for the semantic pass to keep.
 pub fn walk(
     syntax: &SyntaxSnapshot,
+    start: usize,
+    scopes: ScopeTree,
     source: &(impl SourceNavigation + ?Sized),
     mut collect: impl FnMut(BindingFact, &ScopeTree),
 ) -> ScopeTree {
-    let mut walker = TypedWalker::new(source);
-    syntax.visit(&mut walker);
+    let mut walker = TypedWalker::new(source, scopes);
+    syntax.visit_from(start, &mut walker);
     for fact in walker.bindings {
         collect(fact, &walker.scopes);
     }
@@ -221,7 +224,7 @@ struct Scope {
 }
 
 /// Every scope of a file, indexed by [`ScopeId`] in pre-order.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct ScopeTree {
     /// Lexical scopes collected in traversal order.
     scopes: Vec<Scope>,
@@ -256,6 +259,18 @@ impl ScopeTree {
             kind,
         });
         self.scopes.len() - 1
+    }
+
+    /// The scopes opening before `end`: those of the cells before it, which
+    /// pre-order stores first. The root stays.
+    pub(super) fn truncated(&self, end: Position) -> Self {
+        let kept = self
+            .scopes
+            .partition_point(|scope| scope.range.start < end)
+            .max(ROOT_SCOPE + 1);
+        Self {
+            scopes: self.scopes[..kept].to_vec(),
+        }
     }
 
     /// The outermost scope spanning exactly `range`.
@@ -411,11 +426,12 @@ struct TypedWalker<'source, Source: ?Sized> {
 }
 
 impl<'source, Source: SourceNavigation + ?Sized> TypedWalker<'source, Source> {
-    /// Starts syntax-only scope collection at the document root with an empty binding-fact stream.
-    fn new(source: &'source Source) -> Self {
+    /// Starts syntax-only scope collection at the document root, adding to
+    /// `scopes`, with an empty binding-fact stream.
+    fn new(source: &'source Source, scopes: ScopeTree) -> Self {
         Self {
             source,
-            scopes: ScopeTree::default(),
+            scopes,
             bindings: Vec::new(),
             context: TraversalContext::ROOT,
             definition: source.full_range(),

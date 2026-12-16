@@ -25,6 +25,7 @@ pub use installation::MethodDeclarationOption;
 mod inference;
 mod known_value;
 mod output_history;
+mod revision;
 mod ring;
 mod semantic_tokens;
 mod syntax_roles;
@@ -849,11 +850,28 @@ struct SemanticRegistry {
     source_semantic_tokens: Vec<SourceSemanticToken>,
     /// Runtime classes and ancestry introduced by this source file.
     source_types: SourceTypeFacts,
-    /// Generator bindings grouped by the ring that introduced them.
-    ring_generators: HashMap<ObjectName, Vec<ring::RingGenerator>>,
+    /// The declarations of each ring name, in source order.
+    ring_generators: HashMap<ObjectName, Vec<ring::RingDeclaration>>,
     /// Where ring generators are declared, in the order their bindings were
     /// made: each bound constructor's variable list and `Variable` option.
     ring_generator_specs: Vec<TextRange>,
+    /// What enrichment had created on reaching each top-level cell, in
+    /// source order, so a revision can keep what the cells before its first
+    /// change created.
+    enrichment_marks: Vec<EnrichmentMark>,
+}
+
+/// How many callables and installations enrichment had created when it
+/// reached the top-level cell starting at `cell_start`: those the cells
+/// before it created, which precede the later ones in their tables.
+#[derive(Debug, Clone, Copy)]
+struct EnrichmentMark {
+    /// Where the cell starts.
+    cell_start: Position,
+    /// The length of the callable table on reaching the cell.
+    callables: usize,
+    /// The length of the installation table on reaching the cell.
+    installations: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -1401,29 +1419,35 @@ impl Analysis {
         if let Some(namespace) = namespace {
             analysis.registry.source_types.namespace = namespace;
         }
+        analysis.analyzed_from(0, syntax, source, knowledge)
+    }
+
+    /// Runs every pass over the cells starting at byte `start` or later, on
+    /// top of this analysis of the cells before them.
+    fn analyzed_from(
+        mut self,
+        start: usize,
+        syntax: &SyntaxSnapshot,
+        source: &(impl SourceNavigation + ?Sized),
+        knowledge: &(impl PositionedTypeKnowledge + ?Sized),
+    ) -> Self {
         let source = crate::source::SyntaxNavigation::new(source, syntax);
-        let bindings_timing = crate::telemetry::Timing::start(
-            "analysis.bindings",
-            serde_json::json!({"source_bytes": source.text().len()}),
-        );
-        analysis.registry.scopes = walk(syntax, &source, |fact, scopes| {
-            analysis.collect_binding_fact(fact, scopes);
+        let fields = serde_json::json!({"source_bytes": source.text().len(), "start": start});
+        let bindings_timing = crate::telemetry::Timing::start("analysis.bindings", fields.clone());
+        let scopes = std::mem::take(&mut self.registry.scopes);
+        self.registry.scopes = walk(syntax, start, scopes, &source, |fact, scopes| {
+            self.collect_binding_fact(fact, scopes);
         });
         drop(bindings_timing);
-        let inference_timing = crate::telemetry::Timing::start(
-            "analysis.inference",
-            serde_json::json!({"source_bytes": source.text().len()}),
-        );
-        analysis.collect_rewritten_names(syntax);
-        analysis.enrich_types(&source, knowledge);
-        analysis.retain_object_classes(knowledge);
+        let inference_timing =
+            crate::telemetry::Timing::start("analysis.inference", fields.clone());
+        self.collect_rewritten_names(syntax);
+        self.enrich_types(&source, start, knowledge);
+        self.retain_object_classes(knowledge, source.position_for_byte(start));
         drop(inference_timing);
-        let _semantics_timing = crate::telemetry::Timing::start(
-            "analysis.semantic_tokens",
-            serde_json::json!({"source_bytes": source.text().len()}),
-        );
-        analysis.collect_semantics(&source, knowledge);
-        analysis
+        let _semantics_timing = crate::telemetry::Timing::start("analysis.semantic_tokens", fields);
+        self.collect_semantics(&source, start, knowledge);
+        self
     }
 
     /// Canonical identity of a value assigned to a source binding: the file's
@@ -1465,10 +1489,16 @@ impl Analysis {
         self.source_object_id(binding.binding_id, state)
     }
 
-    /// Resolves class edges once at each assignment rather than through later names.
-    fn retain_object_classes(&mut self, knowledge: &(impl PositionedTypeKnowledge + ?Sized)) {
+    /// Resolves class edges once at each assignment from `start` on rather
+    /// than through later names.
+    fn retain_object_classes(
+        &mut self,
+        knowledge: &(impl PositionedTypeKnowledge + ?Sized),
+        start: Position,
+    ) {
         let classes = self
             .binding_states()
+            .filter(|binding| binding.state.span.start >= start)
             .filter_map(|binding| {
                 let class = binding.state.inferred_type.as_ref()?.single()?;
                 let position = binding

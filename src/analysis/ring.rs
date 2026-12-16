@@ -65,6 +65,17 @@ pub enum RingGeneratorKind {
     IndexedTable,
 }
 
+/// One assignment of a ring with the generators it declares, kept for
+/// `use R` and rings built from `R` to bind them again. `R = QQ[x]` followed
+/// by `R = QQ[y]` keeps both, and the latest decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingDeclaration {
+    /// Where the assigned ring name is written.
+    pub declared: TextRange,
+    /// The generators the ring declares, in order.
+    pub generators: Vec<RingGenerator>,
+}
+
 /// Compact reference retained for later ring-generator rebinding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RingGenerator {
@@ -705,16 +716,30 @@ impl Analysis {
 
         if generators.is_empty() {
             generators = Self::ring_source_symbol(value)
-                .and_then(|source| self.registry.ring_generators.get(source).cloned())
+                .and_then(|source| self.ring_generators_of(source))
+                .map(<[RingGenerator]>::to_vec)
                 .unwrap_or_default();
             for generator in &generators {
                 self.register_ring_generator(ring_name, generator, ring, source);
             }
         }
 
-        self.registry
-            .ring_generators
-            .insert(ObjectName::new(ring_name), generators);
+        if let Some(declared) = source.range_for_syntax(ring) {
+            self.registry
+                .ring_generators
+                .entry(ObjectName::new(ring_name))
+                .or_default()
+                .push(RingDeclaration {
+                    declared,
+                    generators,
+                });
+        }
+    }
+
+    /// The generators the latest declaration of the ring named `ring` binds.
+    fn ring_generators_of(&self, ring: &str) -> Option<&[RingGenerator]> {
+        let declarations = self.registry.ring_generators.get(ring)?;
+        Some(&declarations.last()?.generators)
     }
 
     /// Whether `symbol` evaluates to itself: nothing the analysis sees binds
@@ -1037,10 +1062,8 @@ impl Analysis {
             return;
         }
         let Some(generators) = self
-            .registry
-            .ring_generators
-            .get(&ObjectName::new(ring.text()))
-            .cloned()
+            .ring_generators_of(ring.text())
+            .map(<[RingGenerator]>::to_vec)
         else {
             return;
         };

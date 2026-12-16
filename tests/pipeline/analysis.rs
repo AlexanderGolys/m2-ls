@@ -3812,7 +3812,15 @@ async fn disjoint_method_domains_warn_without_rejecting_uncertain_calls() {
         ("x = 1\nif true then x + 1\nx = \"s\"\n", false),
         ("x = \"s\"\nif true then x + 1\nx = 1\n", true),
     ] {
-        replace_and_assert_diagnostic(&mut session, source, "T05", expected).await;
+        // Saved, since a body above an edit is checked again on save.
+        session.replace(source).await;
+        session.save().await;
+        assert_eq!(
+            session.diagnostic_codes().contains(&"T05"),
+            expected,
+            "unexpected T05 diagnostic state for:\n{source}\nall diagnostics: {:?}",
+            session.diagnostics()
+        );
     }
     session.shutdown().await;
 }
