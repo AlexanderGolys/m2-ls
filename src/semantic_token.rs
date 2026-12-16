@@ -48,9 +48,7 @@
 use crate::algebraic_kind::AlgebraicKind;
 use crate::builtin_index::Record;
 use crate::meta::{BindingRole, Metadata};
-use crate::object_registry::{
-    ObjectId, ObjectKnowledge, ObjectName, ObjectRegistry, ObjectRegistryView,
-};
+use crate::object_registry::{ObjectKnowledge, ObjectName, ObjectRegistry, ObjectRegistryView};
 use crate::settings::SemanticTokenSettings;
 use crate::source::DocumentSpan;
 use crate::typesystem::{CoreType, TypeKnowledge};
@@ -129,12 +127,6 @@ pub enum M2SemanticTokenType {
     Property = SemanticTokenType::PROPERTY,
     /// A package.
     Package = SemanticTokenType::NAMESPACE,
-    /// A library object that is a table of the interpreter's own data rather
-    /// than a value: a `Dictionary`, such as `OutputDictionary`, a
-    /// `HashTable` or `MutableHashTable`, such as `typicalValues`, a
-    /// `NumberedVerticalList`, or a list `Core` keeps as its state, such as
-    /// `loadedPackages`. Sent as `struct`.
-    Table = SemanticTokenType::STRUCT,
     /// A name used as a `Symbol` rather than for a value: a protected symbol
     /// (`Strategy`, an option value such as `Linear`) or a quoted name
     /// (`symbol f`). Sent as `enumMember`, the standard type closest to it.
@@ -719,14 +711,6 @@ pub fn local_symbol_semantic_token(
 /// Separators, which are punctuation but no operator.
 const SEPARATORS: [&str; 2] = [<Token![,]>::SPELLING, <Token![;]>::SPELLING];
 
-/// The classes whose library instances are [`Table`](M2SemanticTokenType::Table)s.
-/// `MutableHashTable` is a `HashTable`.
-const TABLE_CLASSES: [&str; 3] = ["Dictionary", "HashTable", "NumberedVerticalList"];
-
-/// The class whose `Core` instances are [`Table`](M2SemanticTokenType::Table)s
-/// as well: the interpreter's state lists, such as `loadedPackages`.
-const CORE_TABLE_CLASS: &str = "List";
-
 /// Keywords selecting how a quote binds its symbol.
 const QUOTE_MODIFIERS: [&str; 5] = [
     <Token![global]>::SPELLING,
@@ -914,10 +898,6 @@ pub fn semantic_token_from_knowledge(
         }
     } else {
         semantic_token_for_static_type_from_knowledge(knowledge, record.class.as_ref())
-            .or_else(|| {
-                record_is_table(knowledge, record)
-                    .then(|| M2SemanticToken::new(M2SemanticTokenType::Table))
-            })
             .unwrap_or_else(|| M2SemanticToken::new(M2SemanticTokenType::Variable))
     };
     if record.protected {
@@ -977,17 +957,6 @@ pub fn semantic_token_for_static_type_from_knowledge(
         None
     };
     Some(token)
-}
-
-/// Whether a library record is a table of the interpreter's own data: an
-/// instance of one of the [`TABLE_CLASSES`], or a list `Core` keeps as its
-/// state, such as `loadedPackages` or `path`. A package's own lists, such as
-/// the rings `EngineTests` enumerates, are values.
-fn record_is_table(knowledge: &(impl TypeKnowledge + ?Sized), record: &Record) -> bool {
-    let class = ObjectName::new(record.class.as_ref());
-    let subtype_of = |parent: &str| knowledge.is_subtype(&class, &ObjectName::new(parent));
-    TABLE_CLASSES.into_iter().any(subtype_of)
-        || (record.package == ObjectId::core_package() && subtype_of(CORE_TABLE_CLASS))
 }
 
 /// Whether `ring` is installed on `class` or one of its ancestors.

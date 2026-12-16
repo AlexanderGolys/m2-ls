@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Library tables — dictionaries, hash tables such as `typicalValues`, and
+  the lists Core keeps as its state, such as `loadedPackages` — are
+  highlighted as the variables they are, no longer as `struct`.
+
 - Documentation links navigate to the page they link to whatever their tag:
   a method `TO (f, ZZ)`, an optional argument `TO [f, Limit]` or a page
   title, in SimpleDoc or hypertext. Definition jumps to the page's `Key`,

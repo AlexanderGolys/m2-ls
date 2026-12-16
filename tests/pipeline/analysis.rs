@@ -840,7 +840,7 @@ async fn indexed_library_modifiers_follow_binding_protection() {
     assert_eq!(token_at(&tokens, source, "Core", 0).1 & library, 0);
     assert_eq!(
         token_at(&tokens, source, "loadedPackages", 0),
-        (session.semantic_token_type("struct"), config)
+        (session.semantic_token_type("variable"), config)
     );
     session.shutdown().await;
 }
@@ -5991,21 +5991,6 @@ Description
         let (_, modifiers) = token_at(&tokens, source, needle, occurrence);
         assert!(modifiers & tag != 0, "tag {needle}");
         assert_eq!(modifiers & readonly, 0, "readonly {needle}");
-    }
-    session.shutdown().await;
-}
-
-#[tokio::test]
-async fn library_tables_are_a_token_class_of_their_own() {
-    let source = "a = OutputDictionary\nb = typicalValues\nc = ZZ\nd = stdio\n";
-    let mut session = DocumentSession::open(source).await;
-    let tokens = semantic_tokens(&mut session).await;
-    let table = session.semantic_token_type("struct");
-    for name in ["OutputDictionary", "typicalValues"] {
-        assert_eq!(token_at(&tokens, source, name, 0).0, table, "{name}");
-    }
-    for name in ["ZZ", "stdio"] {
-        assert_ne!(token_at(&tokens, source, name, 0).0, table, "{name}");
     }
     session.shutdown().await;
 }

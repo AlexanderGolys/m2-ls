@@ -42,7 +42,6 @@ the second column — that is the name your editor and theme see.
 | Property | `property` | a key rather than a binding: the left side of `=>`, a member an access selects | `verbose` in `{verbose => false} >> o -> …`, `Strategy` in `f(Strategy => 1)`, `key` in `H.key`, `0` in `L_0` |
 | Namespace | `namespace` | a package, including package names in strings, and the file a `load`, `needs` or `input` call runs | `Core`, `"JSON"` in `needsPackage "JSON"`, `"lib/helper.m2"` in `load "lib/helper.m2"` |
 | Symbol | `enumMember` | a name used as a `Symbol` rather than for its value | `Strategy`, `Linear`, `g` in `symbol g` |
-| Table | `struct` | a library object that is a table of the interpreter's own data: a `Dictionary`, `HashTable`, `MutableHashTable` or `NumberedVerticalList`, or a list `Core` keeps as its state | `OutputDictionary`, `typicalValues`, `loadedPackages` |
 | Domain | `typeParameter` | the types an installation is made on | `Matrix` in `area Matrix := ZZ => …` |
 | Annotation | `decorator` | the codomain an installation annotates, and the `TO`, `TOH` and `TO2` constructors of documentation links | `ZZ` in `area Matrix := ZZ => …`, `TO` in `@TO f@` |
 | Markup | `macro` | markup around documentation text | `{\tt`, `}`, `PARA`, `TT` |
