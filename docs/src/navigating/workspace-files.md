@@ -49,6 +49,37 @@ Conflicting definitions do not acquire an arbitrarily chosen type; unresolved
 value uses remain errors. Dynamically generated imports cannot establish a
 static package environment.
 
+## When other files see an edit { #updates }
+
+While you type, only the buffer you edit is analyzed again, against what the
+other files supplied when it was last linked. The rest of the workspace sees
+the edit once you **save** it: the package entry point, the fragments it
+loads after this one, and every other open buffer linked with it.
+
+```m2,pane="Markup/types.m2"
+Node = new Type of HashTable    -- rename it to Element and save:
+```
+
+```m2,pane="Markup/render.m2"
+render = method()
+render Node := n -> n           -- E22 appears here on save, not while typing
+```
+
+Saving, opening or closing a file analyzes again only the files linked with
+it by `load`, `needs`, `input`, package imports and init files, and of those
+only the ones whose imported definitions changed. Files with no such link
+never see each other's names, so they are never analyzed again on its
+account.
+
+An edit that changes what the buffer itself runs links it right away: a new
+`load` line indexes the loaded file and makes its definitions visible before
+you save, and so does a directive choosing another init file.
+
+When edits arrive faster than the server analyzes them, an edit already
+followed by another one is not analyzed unless the editor asked about it in
+between. Requests are always answered for the text the editor had when it
+sent them.
+
 ## How a name is looked up { #lookup }
 
 The server looks a name up exactly as `load` does, starting from the file

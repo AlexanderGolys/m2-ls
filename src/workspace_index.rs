@@ -4,6 +4,13 @@
 //! dependencies and preceding package-loader bindings supply a file's semantic
 //! environment. File locals remain private, and initialization globals are
 //! available only to sessions selecting those initialization files.
+//!
+//! Since visibility follows load, import and init-file edges alone, a change
+//! to one file can only change the environment of the files linked with it
+//! by those edges ([`WorkspaceIndex::linked_with`]). Linking compares each
+//! such file's new environment with the one it was analyzed with and
+//! analyzes again only those that differ
+//! ([`WorkspaceIndex::refresh_closed_contexts`]).
 
 use dashmap::{DashMap, DashSet};
 use std::collections::{BTreeSet, HashMap, HashSet};

@@ -26,6 +26,9 @@ that also sets its boundary.
   package, such as Macaulay2's own `Macaulay2Doc`, are analyzed without their
   package's environment. Computed imports and contradictory package contexts
   may leave a value unresolved.
+- **Other files see an edit when it is saved.** While you type, only the
+  edited buffer is analyzed again; the files linked with it pick the edit up
+  on save. See [when other files see an edit](navigating/workspace-files.md#updates).
 - **Incomplete syntax reduces context.** While a construct is half typed, some
   semantic features may temporarily disappear and return when its shape is
   recognizable again.
