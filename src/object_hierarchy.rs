@@ -53,6 +53,22 @@ impl<'a, K: ObjectKnowledge + ?Sized> ObjectRelations<'a, K> {
     }
 }
 
+/// The environment's objects, classed and parented by the source where it
+/// declares them.
+impl<K: ObjectKnowledge + ?Sized> ObjectKnowledge for ObjectRelations<'_, K> {
+    fn object(&self, object_id: &ObjectId) -> Option<&Record> {
+        self.environment.object(object_id)
+    }
+
+    fn resolve_object(&self, name: &ObjectName) -> Option<ObjectId> {
+        self.environment.resolve_object(name)
+    }
+
+    fn class_type_id(&self, object_id: &ObjectId) -> Option<TypeId> {
+        self.class_of(object_id)
+    }
+}
+
 impl<K: ObjectKnowledge + ?Sized> TypeStore for ObjectRelations<'_, K> {
     fn parent_type_id(&self, type_id: &TypeId) -> Option<TypeId> {
         self.source_types

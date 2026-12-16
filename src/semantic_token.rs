@@ -336,7 +336,61 @@ impl From<AlgebraicKind> for M2SemanticTokenModifier {
     }
 }
 
+impl M2SemanticTokenType {
+    /// What an object of this token is, as hover names it: a `Method` is a
+    /// `method function`. `None` for syntax that names no object.
+    pub const fn noun(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Type => "type",
+            Self::Function => "function",
+            Self::Variable => "variable",
+            Self::Parameter => "parameter",
+            Self::Property => "key",
+            Self::Package => "package",
+            Self::Symbol => "symbol",
+            Self::Keyword => "keyword",
+            Self::Boolean => "truth value",
+            Self::Operator => "operator",
+            Self::Method => "method function",
+            _ => return None,
+        })
+    }
+}
+
 impl M2SemanticTokenModifier {
+    /// The algebraic family the modifier marks, if it marks one.
+    pub const fn algebraic_kind(self) -> Option<AlgebraicKind> {
+        Some(match self {
+            Self::Ring => AlgebraicKind::Ring,
+            Self::Module => AlgebraicKind::Module,
+            Self::Morphism => AlgebraicKind::Morphism,
+            Self::Complex => AlgebraicKind::Complex,
+            Self::Functor => AlgebraicKind::Functor,
+            Self::Structure => AlgebraicKind::Structure,
+            Self::Space => AlgebraicKind::Space,
+            _ => return None,
+        })
+    }
+
+    /// What the modifier says of the object, as hover tags it: `protected`,
+    /// `ring`. `None` for modifiers about where or how it is written.
+    pub fn description(self) -> Option<String> {
+        if let Some(kind) = self.algebraic_kind() {
+            return Some(kind.to_string());
+        }
+        Some(
+            match self {
+                Self::Readonly => "protected",
+                Self::Algebraic => "algebraic",
+                Self::OptionalParameter => "option name",
+                Self::LibraryConst => "library constant",
+                Self::LibraryConfigParam => "configuration parameter",
+                _ => return None,
+            }
+            .to_string(),
+        )
+    }
+
     /// The modifier's bit in an [`M2SemanticTokenModifiers`] set, which is
     /// also its bit on the wire.
     pub const fn bit(self) -> u32 {
@@ -446,6 +500,16 @@ impl M2SemanticToken {
             modifiers: M2SemanticTokenModifiers(0),
             compiled_callable: None,
         }
+    }
+
+    /// What the classified object is, as hover tags it: the descriptions of
+    /// its modifiers, then its noun — `protected`, `ring`, `type` for `ZZ`.
+    pub fn descriptions(self) -> Vec<String> {
+        M2SemanticTokenModifier::iter()
+            .filter(|modifier| self.modifiers.contains(*modifier))
+            .filter_map(M2SemanticTokenModifier::description)
+            .chain(self.token_type.noun().map(str::to_string))
+            .collect()
     }
 
     /// The token a name written inside a string is emitted as, when this is

@@ -4,6 +4,7 @@ use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Formatter;
 use std::fmt::{Debug, Display, Result};
+use std::iter;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -728,6 +729,19 @@ pub trait ObjectKnowledge: TypeStore {
         let record = self.object(type_id.object())?;
         record.type_info()?;
         Some(&record.name)
+    }
+
+    /// The names of the proper ancestors of `type_id`, its parent first:
+    /// `EngineRing`, `Ring`, `Type`, `MutableHashTable`, `HashTable`, `Thing`
+    /// for `PolynomialRing`. A cycle of parents ends the chain.
+    fn ancestor_names(&self, type_id: &TypeId) -> Vec<&ObjectName> {
+        let mut visited = HashSet::from([type_id.clone()]);
+        iter::successors(self.parent_type_id(type_id), |parent| {
+            self.parent_type_id(parent)
+        })
+        .take_while(|parent| visited.insert(parent.clone()))
+        .filter_map(|parent| self.type_name(&parent))
+        .collect()
     }
 }
 

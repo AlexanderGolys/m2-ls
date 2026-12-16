@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Hover shows everything known about the hovered object: tags saying what
+  it is (`protected · ring · type`, `method function · global`), then one
+  line per known fact — class or the range of classes it may have, the
+  parent chain of a type, package, aliases, exports, source file, the value
+  the program determines, the ring an element lives in, the object an alias
+  names, typical value, arity, `Dispatch`, how options reach the methods,
+  the options with the types or values each accepts, operator forms, and the
+  functions a symbol is an option or option value of — then every method.
+  Hover no longer calls names "user-defined"; a name the file binds says
+  whether it is `local` or `global`.
+
 - `importFrom` and `exportFrom` bind the names they import, as
   `importFrom_Core {"lprec"}` binds `lprec`, in all their forms:
   `importFrom_P names`, `importFrom(P, names)`, with `P` a package or its

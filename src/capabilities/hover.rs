@@ -13,34 +13,35 @@ use m2_syn::nodes::{BinaryOperator, Expr};
 use m2_syn::{Span, Spanned};
 use tower_lsp::lsp_types::*;
 
+use crate::analysis::BindingView;
 use crate::analysis::{
-    Analysis, CallSignatureFacts, CallStaticFacts, CodomainOrigin, FunctionInfo, InfixSyntax,
-    MethodInstallation,
+    Analysis, CallSignatureFacts, CallStaticFacts, CodomainOrigin, FunctionInfo, InferenceSession,
+    InfixSyntax, KnownValue, MethodInstallation, MethodOptions, RingLineage, TypeChecker,
 };
 use crate::document::{DocumentSnapshot, SymbolAt};
-use crate::meta::{BindingRole, Metadata};
-use crate::object_registry::ObjectName;
+use crate::object_registry::{ObjectKnowledge, ObjectName};
 use crate::record_lsp::LspKnowledge;
 use crate::record_lsp::{
     call_debug_lines, record_debug_lines, record_hover_with_package_and_usage,
     signature_usage_from_facts,
 };
-use crate::semantic_token::M2SemanticTokenType;
-use crate::source::SourceNavigation;
+use crate::semantic_token::{local_symbol_semantic_token, SemanticTokenKnowledge};
+use crate::source::{SourceNavigation, SyntaxSource};
 use crate::workspace_index::{WorkspaceDefinitionKnowledge, WorkspaceDocumentationKnowledge};
-use layout::{HoverLayout, SectionContent};
+use layout::HoverLayout;
 
-/// The hover at `position` of the document `uri`: a local symbol renders its
-/// binding info and local method signatures; a builtin/package object renders
-/// its record from the partition that owns it (with call-context signature
-/// specialization); a name of another file of the workspace renders its role
-/// there. Each shows the documentation page of the name, wherever in the
-/// workspace it is written.
+/// The hover at `position` of the document `uri`: a local symbol renders
+/// everything the analysis knows of its binding and of the function it
+/// holds; a builtin/package object renders its record from the partition
+/// that owns it (with call-context signature specialization); a name of
+/// another file of the workspace renders what that file makes it. Each shows
+/// the documentation page of the name, wherever in the workspace it is
+/// written.
 pub fn hover_response<W>(
     document: &DocumentSnapshot,
     uri: &Url,
     position: Position,
-    knowledge: &(impl LspKnowledge + ?Sized),
+    knowledge: &(impl LspKnowledge + SemanticTokenKnowledge + ?Sized),
     workspace: &W,
 ) -> Option<Hover>
 where
@@ -51,23 +52,23 @@ where
 
     if let Some(mention) = document.symbol_mention_at(position) {
         let name = mention.name(text);
-        let mut hover = if let Some(symbol) = document
+        let mut hover = if let Some(binding) = document
             .mention_symbol(&mention)
             .filter(|_| !catalog_defines(document, name, knowledge))
         {
-            let documentation = document
-                .documentation_for_binding(symbol)
-                .map(|documentation| documentation.hover_markdown().to_string())
-                .or_else(|| workspace.documentation(name));
-            local_symbol_hover(
+            BindingHover {
                 name,
-                &symbol,
-                analysis,
-                document.callable_at_position(position),
-                None,
-                document.declaration_code(symbol),
-                documentation,
-            )
+                binding,
+                function: document.callable_at_position(position),
+                pinned: None,
+                code: document.declaration_code(binding),
+                documentation: document
+                    .documentation_for_binding(binding)
+                    .map(|documentation| documentation.hover_markdown().to_string())
+                    .or_else(|| workspace.documentation(name)),
+                occurrence: OccurrenceValue::default(),
+            }
+            .into_hover(analysis, knowledge)
         } else if let Some((package, record)) =
             knowledge.get_record_with_package(&ObjectName(name.to_string()))
         {
@@ -88,7 +89,7 @@ where
     let hovered = HoveredSyntax::at(document, position)?;
     let node_text = hovered.text(document)?;
 
-    if let Some(symbol) = document
+    if let Some(binding) = document
         .source_symbol_at(node_text, position)
         .filter(|_| !catalog_defines(document, node_text, knowledge))
     {
@@ -98,27 +99,35 @@ where
                 .and_then(|assignment| {
                     analysis.local_method_installation_signature(assignment, document)
                 });
-        let local_method = local_installation_signature
-            .map(|(method, _)| method)
-            .or_else(|| document.callable_at_position(position));
-        let pinned_signature = local_installation_signature.map(|(_, signature)| signature);
-        let documentation = pinned_signature
+        let pinned = local_installation_signature.map(|(_, signature)| signature);
+        let documentation = pinned
             .and_then(|installation| document.documentation_for_installation(installation.id))
-            .or_else(|| document.documentation_for_binding(symbol))
+            .or_else(|| document.documentation_for_binding(binding))
             .map(|documentation| documentation.hover_markdown().to_string())
             .or_else(|| workspace.documentation(node_text));
-        let code = pinned_signature
-            .and_then(|installation| document.installation_code(installation))
-            .or_else(|| document.declaration_code(symbol));
-        return Some(local_symbol_hover(
-            node_text,
-            &symbol,
-            analysis,
-            local_method,
-            pinned_signature,
-            code,
-            documentation,
-        ));
+        let occurrence = match hovered {
+            HoveredSyntax::Symbol(SymbolAt {
+                expression: Some(expression),
+                ..
+            }) => OccurrenceValue::of(expression, document, knowledge),
+            _ => OccurrenceValue::default(),
+        };
+        return Some(
+            BindingHover {
+                name: node_text,
+                binding,
+                function: local_installation_signature
+                    .map(|(method, _)| method)
+                    .or_else(|| document.callable_at_position(position)),
+                pinned,
+                code: pinned
+                    .and_then(|installation| document.installation_code(installation))
+                    .or_else(|| document.declaration_code(binding)),
+                documentation,
+                occurrence,
+            }
+            .into_hover(analysis, knowledge),
+        );
     }
 
     // Render from the partition that owns the record so an imported package
@@ -233,94 +242,222 @@ impl<'a> HoveredSyntax<'a> {
     }
 }
 
-/// The hover for a symbol resolved by the local analysis: the `code`
-/// declaring it, its inferred type and role, the methods of a method
-/// function — those besides the hovered installation `pinned_signature` —
-/// and its `documentation`.
-fn local_symbol_hover(
-    name: &str,
-    symbol: &(impl Metadata + ?Sized),
-    analysis: &Analysis,
-    method: Option<&FunctionInfo>,
-    pinned_signature: Option<&MethodInstallation>,
-    code: Option<&str>,
-    documentation: Option<String>,
-) -> Hover {
-    let meta = symbol.meta();
-    let role = match meta.symbol_kind {
-        Some(SymbolKind::FUNCTION) if method.is_some_and(FunctionInfo::is_method_function) => {
-            "user-defined method function"
-        }
-        Some(SymbolKind::FUNCTION) => "user-defined function",
-        Some(SymbolKind::VARIABLE) if meta.binding_role == Some(BindingRole::Parameter) => {
-            "function parameter"
-        }
-        Some(SymbolKind::VARIABLE) => "user-defined binding",
-        _ => "user-defined symbol",
-    };
-    let mut layout = HoverLayout::new(code.unwrap_or(name));
-    if let Some(type_name) = meta.type_label.as_deref() {
-        layout = layout.with_fact(format!("`{type_name}`"));
+/// What the program determines of the value read at one occurrence of a
+/// name, beyond what its binding records: `2^10` evaluated to `1024`, the
+/// ring `S` a generator or a sum of generators lives in.
+#[derive(Debug, Default)]
+struct OccurrenceValue {
+    /// The value itself.
+    value: Option<KnownValue>,
+    /// The ring the value is an element of.
+    ring: Option<RingLineage>,
+}
+
+impl OccurrenceValue {
+    /// What is determined of the value of `expression` of `document`.
+    fn of<'a>(
+        expression: &'a Expr,
+        document: &'a DocumentSnapshot,
+        knowledge: &(impl LspKnowledge + ?Sized),
+    ) -> Self {
+        let checker = TypeChecker::new(document.analysis(), knowledge);
+        let session = InferenceSession::new(&checker, document, document.syntax());
+        let value = session.evaluator().value(expression);
+        let ring = session.ring_values(0).ring_of(expression);
+        Self { value, ring }
     }
-    layout = layout.with_fact(role);
-    if let Some(method) = method {
-        if let Some(codomain) = method
-            .typical_value
+}
+
+/// The hover of a name the document binds: what the analysis records of the
+/// binding and the state the hovered occurrence reads, and of the function
+/// it holds.
+///
+/// ````markdown
+/// ```macaulay2
+/// p = method(TypicalValue => List)
+/// ```
+/// method function · global
+/// - **class** `MethodFunction`
+/// - **typical value** `List`
+/// - **arity** `1`
+/// - **dispatch** `Thing`
+/// - **option passing** none, methods are `x -> …`
+///
+/// **Methods**
+/// ```macaulay2
+/// p(ZZ) -> List
+/// ```
+/// ````
+struct BindingHover<'a> {
+    /// The name as written.
+    name: &'a str,
+    /// The binding and the state the hovered occurrence reads.
+    binding: BindingView<'a>,
+    /// The function the binding holds.
+    function: Option<&'a FunctionInfo>,
+    /// The installation the hovered assignment makes, which the code shows,
+    /// so the methods list the others.
+    pinned: Option<&'a MethodInstallation>,
+    /// The code declaring the binding or making the installation.
+    code: Option<&'a str>,
+    /// The documentation page, Markdown.
+    documentation: Option<String>,
+    /// What is determined of the value the occurrence reads.
+    occurrence: OccurrenceValue,
+}
+
+impl BindingHover<'_> {
+    /// The hover, with types resolved against `analysis` and `knowledge`.
+    fn into_hover(
+        self,
+        analysis: &Analysis,
+        knowledge: &(impl SemanticTokenKnowledge + ?Sized),
+    ) -> Hover {
+        let state = self.binding.state;
+        let relations = analysis.object_relations(knowledge);
+        let class = state
+            .inferred_type
             .as_ref()
-            .filter(|_| method.installations.is_empty())
-        {
-            layout = layout.with_fact(format!("returns `{}`", codomain.name()));
+            .filter(|class| !class.is_unknown())
+            .and_then(|class| {
+                class.subset_label(|generator| {
+                    analysis.has_strict_subtype_at(generator, state.span.start, knowledge)
+                })
+            });
+        let type_id = state.source_type.clone().or_else(|| {
+            state
+                .value_identity
+                .as_ref()
+                .and_then(|object| relations.type_id(object))
+        });
+        let ancestors = type_id
+            .map(|type_id| {
+                relations
+                    .ancestor_names(&type_id)
+                    .into_iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let same_object = state
+            .value_identity
+            .as_ref()
+            .and_then(|object| relations.object(object))
+            .map(|record| &record.name)
+            .or_else(|| self.function.and_then(FunctionInfo::indexed_callable))
+            .filter(|name| name.name() != self.name);
+        let ring = self
+            .occurrence
+            .ring
+            .iter()
+            .filter(|ring| !ring.is_native())
+            .flat_map(RingLineage::rings);
+        let layout = HoverLayout::new(self.code.unwrap_or(self.name))
+            .with_tags(local_symbol_semantic_token(&self.binding, knowledge).descriptions())
+            .with_tag(if self.binding.is_local() {
+                "local"
+            } else {
+                "global"
+            })
+            .with_tags(state.is_ring_generator.then_some("ring generator"))
+            .with_tags(
+                self.function
+                    .filter(|function| function.is_binary_method())
+                    .map(|_| "binary"),
+            )
+            .with_field("class", class.map(HoverLayout::inline_code))
+            .with_chain("parent", ancestors)
+            .with_field(
+                "value",
+                self.occurrence
+                    .value
+                    .as_ref()
+                    .or(state.known_value.as_ref())
+                    .map(KnownValue::to_string),
+            )
+            .with_chain("ring", ring)
+            .with_field("same object as", same_object.map(HoverLayout::inline_code))
+            .with_field(
+                "assignments",
+                (self.binding.states.len() > 1).then(|| self.binding.states.len().to_string()),
+            );
+        match self.function {
+            Some(function) => self.with_function_facts(layout, function, analysis),
+            None => layout,
         }
-        let signatures = analysis
-            .effective_installations(method)
+        .with_documentation(self.documentation)
+        .into_hover()
+    }
+
+    /// `layout` with what the analysis knows of `function`, the function
+    /// the binding holds: its typical value, arity, dispatch, options, and
+    /// methods besides the pinned one.
+    fn with_function_facts(
+        &self,
+        layout: HoverLayout,
+        function: &FunctionInfo,
+        analysis: &Analysis,
+    ) -> HoverLayout {
+        let methods = analysis
+            .effective_installations(function)
             .filter(|installation| {
-                pinned_signature.is_none_or(|pinned| {
+                self.pinned.is_none_or(|pinned| {
                     installation.method.domain != pinned.method.domain
                         || installation.method.codomain != pinned.method.codomain
                 })
             })
-            .map(|installation| local_method_signature_code(name, method, installation));
-        layout = layout.with_section(
-            if pinned_signature.is_some() {
-                "Other methods"
-            } else {
-                "Methods"
-            },
-            SectionContent::Code,
-            signatures,
-        );
+            .map(|installation| local_method_signature_code(self.name, function, installation));
+        layout
+            .with_field(
+                "typical value",
+                function
+                    .typical_value
+                    .as_ref()
+                    .map(HoverLayout::inline_code),
+            )
+            .with_field("arity", function.dispatch.map(HoverLayout::inline_code))
+            .with_field(
+                "dispatch",
+                function
+                    .is_method_function()
+                    .then(|| HoverLayout::inline_code(&function.dispatch_keys)),
+            )
+            .with_field(
+                "option passing",
+                function
+                    .method_options()
+                    .and_then(MethodOptions::description),
+            )
+            .with_names("options", function.declared_options.iter().flatten())
+            .with_section(
+                if self.pinned.is_some() {
+                    "Other methods"
+                } else {
+                    "Methods"
+                },
+                methods,
+            )
     }
-    layout.with_documentation(documentation).into_hover()
 }
 
 /// The hover for `name` as another file of the workspace defines or documents
-/// it, asked from the document `uri`: the code defining it, its role, and its
-/// documentation page.
+/// it, asked from the document `uri`: the code defining it, what it is, and
+/// its documentation page.
 fn workspace_symbol_hover<W>(name: &str, uri: &Url, workspace: &W) -> Option<Hover>
 where
     W: WorkspaceDefinitionKnowledge + WorkspaceDocumentationKnowledge + ?Sized,
 {
-    let token_type = workspace
-        .semantic_token(name, uri)
-        .map(|token| token.token_type);
+    let token = workspace.semantic_token(name, uri);
     let documentation = workspace.documentation(name);
-    if token_type.is_none() && documentation.is_none() {
+    if token.is_none() && documentation.is_none() {
         return None;
     }
-    let role = match token_type {
-        Some(M2SemanticTokenType::Function) => "user-defined function",
-        Some(M2SemanticTokenType::Method) => "user-defined method function",
-        Some(M2SemanticTokenType::Type) => "user-defined type",
-        Some(M2SemanticTokenType::Variable) => "user-defined binding",
-        Some(M2SemanticTokenType::Package) => "user-defined package",
-        _ => "user-defined symbol",
-    };
     let code = workspace
         .declaration_code(name, uri)
         .unwrap_or_else(|| name.to_string());
     Some(
         HoverLayout::new(code)
-            .with_fact(role)
+            .with_tags(token.map(|token| token.descriptions()).unwrap_or_default())
             .with_documentation(documentation)
             .into_hover(),
     )
@@ -372,8 +509,6 @@ fn call_evidence_for_hover(
     Some((facts, signature_facts))
 }
 
-/// Whether a hover over this node is meaningful: a symbol-like leaf or an
-/// operator token of an expression.
 /// The method `installation` of the method function `name` as the Macaulay2
 /// code of a call, `f(ZZ) -> ZZ`; a codomain only deduced says so.
 fn local_method_signature_code(
@@ -404,18 +539,16 @@ fn local_method_signature_code(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meta::{BindingRole, Meta};
     use crate::object_registry::ObjectRegistry;
     use crate::record_lsp::SignatureUsage;
-    use crate::test_support::analyze;
     use crate::workspace_index::WorkspaceIndex;
-    use tower_lsp::lsp_types::{HoverContents, Range as TextRange, SymbolKind};
+    use tower_lsp::lsp_types::{HoverContents, Range as TextRange};
 
     /// The hover at `position` of `document`, alone in its workspace.
     fn hover_at(
         document: &DocumentSnapshot,
         position: Position,
-        knowledge: &(impl LspKnowledge + ?Sized),
+        knowledge: &(impl LspKnowledge + SemanticTokenKnowledge + ?Sized),
     ) -> Option<Hover> {
         let uri = Url::parse("file:///hover.m2").expect("the test URI parses");
         hover_response(
@@ -456,86 +589,57 @@ mod tests {
         assert!(hover_at(&document, pos!(0, 4), &builtins).is_some());
     }
 
-    #[test]
-    fn local_hover_includes_known_static_type() {
-        let analysis = analyze("");
-        let symbol = Meta {
-            symbol_kind: Some(SymbolKind::VARIABLE),
-            binding_role: Some(BindingRole::Ordinary),
-            type_label: Some("Package".to_string()),
-        };
-
-        let hover = local_symbol_hover("Doc", &symbol, &analysis, None, None, None, None);
+    /// The Markdown of the hover at `position` of the document `text`,
+    /// with the library catalog.
+    fn hover_markdown(text: &str, position: Position) -> String {
+        let index = ObjectRegistry::load(crate::catalog::test_corpus());
+        let scoped = index.with_source_imports(text);
+        let document =
+            DocumentSnapshot::from_text(text.to_string(), &scoped).expect("fixture should parse");
+        let hover = hover_at(&document, position, &scoped).expect("the name has a hover");
         let HoverContents::Markup(markup) = hover.contents else {
-            panic!("local hover should use markdown");
+            panic!("hover should use markdown");
         };
-
-        assert!(
-            markup
-                .value
-                .starts_with("```macaulay2\nDoc\n```\n`Package` · user-defined binding"),
-            "local hover should state the known static type under the code: {}",
-            markup.value
-        );
-        assert!(!markup.value.contains("Defined at"));
+        markup.value
     }
 
     #[test]
-    fn local_hover_includes_method_signatures() {
-        let text = "p = method(TypicalValue => List)\np(ZZ, ZZ) := (i, j) -> {i, j}\n";
-        let analysis = analyze(text);
-        let symbol = analysis
-            .get_binding_at("p", pos!(1, 0))
-            .expect("method symbol should be visible");
-        let method = analysis
-            .function_at("p", pos!(1, 0))
-            .expect("method should be registered");
+    fn local_hover_states_class_value_and_scope() {
+        let markdown = hover_markdown("n := 2 + 3\nn\n", pos!(1, 0));
 
-        let hover = local_symbol_hover("p", &symbol, &analysis, Some(method), None, None, None);
-        let HoverContents::Markup(markup) = hover.contents else {
-            panic!("local hover should use markdown");
-        };
+        assert!(
+            markdown.starts_with("```macaulay2\nn := 2 + 3\n```\n"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("local"), "{markdown}");
+        assert!(markdown.contains("- **class** `ZZ`"), "{markdown}");
+        assert!(markdown.contains("- **value** 5"), "{markdown}");
+    }
 
-        assert!(markup.value.contains("user-defined method function"));
-        assert!(markup
-            .value
-            .contains("**Methods**\n```macaulay2\np(ZZ, ZZ) -> List\n```"));
+    #[test]
+    fn local_hover_states_method_function_facts() {
+        let text = "p = method(TypicalValue => List)\np(ZZ, ZZ) := (i, j) -> {i, j}\np\n";
+        let markdown = hover_markdown(text, pos!(2, 0));
+
+        assert!(markdown.contains("method function"), "{markdown}");
+        assert!(
+            markdown.contains("- **typical value** `List`"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("- **dispatch** `Thing`"), "{markdown}");
+        assert!(
+            markdown.contains("**Methods**\n```macaulay2\np(ZZ, ZZ) -> List\n```"),
+            "{markdown}"
+        );
     }
 
     #[test]
     fn local_method_installation_hover_pins_installed_signature() {
         let text = "p = method(TypicalValue => List)\np(ZZ, ZZ) := (i, j) -> {i, j}\np(CC, CC) := Array => (i, j) -> [i, j]\n";
-        let document = DocumentSnapshot::from_text(text.to_string(), &ObjectRegistry::default())
-            .expect("fixture should parse");
-        let analysis = document.analysis();
-        let position = pos!(1, 0);
-        let symbol = analysis
-            .get_binding_at("p", position)
-            .expect("method symbol should be visible");
-        let (method, pinned_signature) = document
-            .installing_assignment_at(position)
-            .and_then(|assignment| {
-                analysis.local_method_installation_signature(assignment, &document)
-            })
-            .expect("method installation should pin the installed signature");
+        let markdown = hover_markdown(text, pos!(1, 0));
 
-        let hover = local_symbol_hover(
-            "p",
-            &symbol,
-            analysis,
-            Some(method),
-            Some(pinned_signature),
-            None,
-            None,
-        );
-        let HoverContents::Markup(markup) = hover.contents else {
-            panic!("local hover should use markdown");
-        };
-
-        assert!(markup
-            .value
-            .contains("**Other methods**\n```macaulay2\np(CC, CC) -> Array\n```"));
-        assert!(!markup.value.contains("p(ZZ, ZZ) -> List"));
+        assert!(markdown.contains("**Other methods**\n```macaulay2\np(CC, CC) -> Array\n```"));
+        assert!(!markdown.contains("p(ZZ, ZZ) -> List"), "{markdown}");
     }
 
     #[test]
@@ -578,7 +682,7 @@ mod tests {
             panic!("imported-package hover should use markdown");
         };
         assert!(
-            markup.value.contains("package `JSON`"),
+            markup.value.contains("- **package** `JSON`"),
             "got: {}",
             markup.value
         );
@@ -605,7 +709,11 @@ mod tests {
             "{}",
             markup.value
         );
-        assert!(markup.value.contains("user-defined binding"));
+        assert!(
+            markup.value.contains("variable · local"),
+            "{}",
+            markup.value
+        );
         assert_eq!(hover.range, Some(TextRange::new(pos!(0, 9), pos!(0, 10))));
     }
 

@@ -39,16 +39,16 @@ async fn hover_type_at(session: &mut DocumentSession, line: u64, character: u64)
     let markdown = hover["contents"]["value"]
         .as_str()
         .unwrap_or_else(|| panic!("expected a markdown hover at {line}:{character}, got {hover}"));
-    // The type is the first fact on the line under the code heading the hover.
-    markdown
+    // The classes of the `class` field of the hover, without their subclass
+    // markers and in order, and `Thing` when the hover knows no class.
+    let class = markdown
         .lines()
-        .skip(1)
-        .skip_while(|line| *line != "```")
-        .nth(1)
-        .and_then(|facts| facts.strip_prefix('`')?.split_once('`'))
-        .map(|(type_name, _)| type_name)
-        .unwrap_or_else(|| panic!("hover should state a type: {markdown}"))
-        .to_string()
+        .find_map(|line| line.strip_prefix("- **class** `")?.strip_suffix('`'))
+        .unwrap_or("Thing")
+        .replace('↑', "");
+    let mut members = class.split(" | ").collect::<Vec<_>>();
+    members.sort_unstable();
+    members.join(" | ")
 }
 
 async fn inlay_labels(session: &mut DocumentSession) -> Vec<String> {
@@ -778,7 +778,7 @@ async fn primary_code_keeps_the_catalog_authoritative_and_unlinted() {
         )
         .await;
     let markdown = hover["contents"]["value"].as_str().expect("a hover");
-    assert!(!markdown.contains("user-defined"), "{markdown}");
+    assert!(markdown.contains("- **package**"), "{markdown}");
     let highlights = session
         .request(
             "textDocument/documentHighlight",
@@ -1633,7 +1633,7 @@ async fn methods_with_options_install_functions_of_the_option_table() {
         !option_table["contents"]["value"]
             .as_str()
             .unwrap()
-            .contains("`ZZ` · "),
+            .contains("- **class** `ZZ`"),
         "the option table is not the domain argument: {option_table}"
     );
     assert_eq!(hover_type_at(&mut session, 7, 0).await, "ZZ");

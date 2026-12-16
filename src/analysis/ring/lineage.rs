@@ -153,6 +153,12 @@ impl RingLineage {
         &self.rings[0]
     }
 
+    /// The ring, then the rings it is built over, outermost first: `S`, `R`,
+    /// `QQ` for `S = R[y]` with `R = QQ[x]`.
+    pub fn rings(&self) -> &[RingIdentity] {
+        &self.rings
+    }
+
     /// Whether this is one of the native number rings, whose elements the
     /// interpreter computes with itself, rather than a ring the program builds.
     pub fn is_native(&self) -> bool {

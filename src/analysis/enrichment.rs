@@ -206,6 +206,10 @@ impl Analysis {
                 )
             })
             .or_else(|| {
+                // An unbound `oo` or `o3` names an earlier output, no object.
+                if OutputReference::parse(name).is_some() {
+                    return None;
+                }
                 let object = knowledge.resolve_object(&ObjectName::new(name))?;
                 let type_id = knowledge.type_id(&object);
                 Some((object, type_id))

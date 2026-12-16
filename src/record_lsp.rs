@@ -6,13 +6,14 @@ use m2_syn::Token;
 use tower_lsp::lsp_types::Hover;
 
 use crate::analysis::CallSignatureFacts;
-use crate::builtin_index::{MethodSignature, OperatorInfo, Record};
-use crate::capabilities::hover::layout::{HoverLayout, SectionContent};
+use crate::analysis::MethodOptions;
+use crate::builtin_index::{CallableKind, MethodSignature, OperatorInfo, Record};
+use crate::capabilities::hover::layout::HoverLayout;
 use crate::macaulay2::Macaulay2Conventions;
 use crate::node_metadata::matches_token;
-use crate::node_metadata::SyntaxSnapshot;
 use crate::object_registry::{ObjectId, TypeId};
 use crate::object_registry::{ObjectKnowledge, ObjectName, ObjectRegistry, ObjectRegistryView};
+use crate::semantic_token::{semantic_token_from_knowledge, M2SemanticToken, M2SemanticTokenType};
 use crate::typesystem::{InferredType, TypeKnowledge};
 
 /// The most callables a hover names among those an option belongs to, or
@@ -21,11 +22,16 @@ const OPTION_ROLE_LIMIT: usize = 8;
 
 /// The list items of a published documentation page stating facts a hover
 /// shows above it.
-const PUBLISHED_FACT_PREFIXES: [&str; 2] = ["- **Package:**", "- **Class:**"];
+const PUBLISHED_FACT_PREFIXES: [&str; 5] = [
+    "- **Package:**",
+    "- **Class:**",
+    "- **Aliases:**",
+    "- **Protected:**",
+    "- **Result type:**",
+];
 
-/// The list item of a published documentation page naming an object's
-/// aliases.
-const ALIASES_PREFIX: &str = "- **Aliases:**";
+/// The tag of a callable receiving its arguments as one sequence.
+const RECEIVES_SEQUENCE_TAG: &str = "receives one sequence";
 
 /// The languages a published documentation page tags Macaulay2 code with.
 const PUBLISHED_CODE_LANGUAGES: [&str; 2] = ["macaulay2", "m2"];
@@ -395,10 +401,11 @@ fn dedup_resolved_signatures(signatures: &mut Vec<ResolvedSignature>) {
 }
 
 /// The hover of `record`, an object of `package`: its signature at the
-/// hovered call `usage` (or its name), its class, package, and roles, the
-/// signatures still possible for the call, and its documentation as
-/// Macaulay2 publishes it — which lists every signature itself, so the hover
-/// lists them only for an object without documentation.
+/// hovered call `usage` (or its name), what it is, everything the catalog
+/// records of it — class, ancestors, package, aliases, source, typical value,
+/// options, operator forms, the callables it is an option or option value
+/// of — its signatures, those still possible for the call when there is one,
+/// and its documentation as Macaulay2 publishes it.
 pub fn record_hover_with_package_and_usage(
     record: &Record,
     package: Option<&str>,
@@ -406,60 +413,137 @@ pub fn record_hover_with_package_and_usage(
     usage: Option<&SignatureUsage>,
 ) -> Hover {
     let operator_info = record.operator_info();
+    let callable = record.callable();
     let pinned = usage.and_then(|usage| usage.pinned.as_ref());
     let code = pinned.map_or_else(
         || record.name.name().to_string(),
         |signature| signature_code(signature, operator_info),
     );
-    let mut layout = HoverLayout::new(code).with_fact(format!("`{}`", record.class.0));
-    if let Some(package) = package {
-        layout = layout.with_fact(format!("package `{package}`"));
+    let mut token = semantic_token_from_knowledge(knowledge, record.name.name())
+        .unwrap_or_else(|| M2SemanticToken::new(M2SemanticTokenType::Variable));
+    if let Some(callable) = callable {
+        token.token_type = match callable.kind {
+            CallableKind::Function => M2SemanticTokenType::Function,
+            CallableKind::MethodFunction => M2SemanticTokenType::Method,
+            CallableKind::Operator(_) => M2SemanticTokenType::Operator,
+        };
     }
-    if let Some(typical_value) =
-        record_typical_value(record, knowledge).filter(|_| pinned.is_none())
-    {
-        layout = layout.with_fact(format!("returns `{typical_value}`"));
-    }
-    let possible = usage
-        .map(|usage| {
-            usage
-                .possible
-                .iter()
-                .map(|signature| signature_code(signature, operator_info))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let documentation = knowledge
-        .doc_markdown(&record.name)
-        .map(|markdown| published_documentation(&markdown));
-    let all_signatures = if usage.is_none() && documentation.is_none() {
-        record_signature_codes(record, knowledge)
-    } else {
-        Vec::new()
+    let signatures = match usage {
+        Some(usage) => usage
+            .possible
+            .iter()
+            .map(|signature| signature_code(signature, operator_info))
+            .collect(),
+        None => record_signature_codes(record, knowledge),
     };
-    layout
-        .with_section(
-            "Option of",
-            SectionContent::Names,
+    let signatures_title = match (usage, pinned) {
+        (None, _) => "Methods",
+        (Some(_), None) => "Possible for this call",
+        (Some(_), Some(_)) => "Also possible for this call",
+    };
+    HoverLayout::new(code)
+        .with_tags(token.descriptions())
+        .with_tags(
+            callable
+                .filter(|callable| callable.receives_sequence)
+                .map(|_| RECEIVES_SEQUENCE_TAG),
+        )
+        .with_field("class", Some(HoverLayout::inline_code(&record.class)))
+        .with_chain(
+            "parent",
+            knowledge
+                .type_id(&record.id)
+                .map(|type_id| knowledge.ancestor_names(&type_id))
+                .unwrap_or_default(),
+        )
+        .with_field("package", package.map(HoverLayout::inline_code))
+        .with_names("aliases", alias_names(record, package))
+        .with_names(
+            "exports",
+            record
+                .package_exports
+                .iter()
+                .flatten()
+                .map(ObjectName::name),
+        )
+        .with_field(
+            "source",
+            record.source_location().map(|location| {
+                HoverLayout::inline_code(format!(
+                    "{}:{}",
+                    location.file.file_name().unwrap_or_default().display(),
+                    location.range.start.line + 1
+                ))
+            }),
+        )
+        .with_field(
+            "typical value",
+            record_typical_value(record, knowledge)
+                .filter(|_| pinned.is_none())
+                .map(HoverLayout::inline_code),
+        )
+        .with_field(
+            "option passing",
+            callable
+                .and_then(|callable| callable.option_passing)
+                .and_then(|passing| MethodOptions::from(passing).description()),
+        )
+        .with_names("options", callable.into_iter().flat_map(|c| &c.options))
+        .with_listing(
+            "operator forms",
+            operator_info.into_iter().flat_map(operator_form_entries),
+        )
+        .with_names(
+            "option of",
             knowledge.option_usage_names(record.name.name(), OPTION_ROLE_LIMIT),
         )
-        .with_section(
-            "Option value of",
-            SectionContent::Names,
+        .with_names(
+            "option value of",
             knowledge.option_value_usage_names(record.name.name(), OPTION_ROLE_LIMIT),
         )
-        .with_section(
-            if pinned.is_some() {
-                "Also possible for this call"
-            } else {
-                "Possible for this call"
-            },
-            SectionContent::Code,
-            possible,
+        .with_section(signatures_title, signatures)
+        .with_documentation(
+            knowledge
+                .doc_markdown(&record.name)
+                .map(|markdown| published_documentation(&markdown)),
         )
-        .with_section("Signatures", SectionContent::Code, all_signatures)
-        .with_documentation(documentation)
         .into_hover()
+}
+
+/// The other names binding the object of `record`, an object of `package`:
+/// `json` for `toJSON`, not the qualified spelling `JSON$json` of a name nor
+/// the documentation key `toJSON(ZZ)` of one of its methods.
+fn alias_names<'a>(record: &'a Record, package: Option<&'a str>) -> impl Iterator<Item = &'a str> {
+    let qualifier = package.map(|package| format!("{package}$"));
+    record
+        .aliases()
+        .iter()
+        .map(String::as_str)
+        .filter(move |alias| {
+            Macaulay2Conventions::is_identifier(alias)
+                && *alias != record.name.name()
+                && qualifier
+                    .as_deref()
+                    .is_none_or(|qualifier| !alias.starts_with(qualifier))
+        })
+}
+
+/// The forms of the operator `info`, each with the runtime attributes it has:
+/// `Binary (Flexible)`, `Prefix`.
+fn operator_form_entries(info: &OperatorInfo) -> Vec<String> {
+    info.forms
+        .iter()
+        .map(|form| {
+            match info
+                .form_attributes
+                .iter()
+                .find(|(known, _)| known.to_string().eq_ignore_ascii_case(form))
+            {
+                Some((_, attributes)) => format!("{form} ({})", attributes.join(", ")),
+                None => form.clone(),
+            }
+        })
+        .collect()
 }
 
 /// Everything the index knows about `record`, as plain lines: its identity,
@@ -610,8 +694,7 @@ fn record_signature_codes(
 
 /// The documentation page `markdown` of an object as hover shows it: as
 /// Macaulay2 publishes it, without the title and the facts the hover states
-/// above it, its code fenced as Macaulay2, and its aliases only those
-/// Macaulay2 can read back.
+/// above it, and its code fenced as Macaulay2.
 fn published_documentation(markdown: &str) -> String {
     let mut lines = Vec::new();
     for line in markdown.lines() {
@@ -622,20 +705,6 @@ fn published_documentation(markdown: &str) -> String {
                 .iter()
                 .any(|prefix| trimmed.starts_with(prefix))
         {
-            continue;
-        }
-        if let Some(aliases) = trimmed.strip_prefix(ALIASES_PREFIX) {
-            let readable = aliases
-                .split(',')
-                .map(str::trim)
-                .filter(|alias| {
-                    let code = alias.trim_matches('`');
-                    !SyntaxSnapshot::parse(code, None).has_error()
-                })
-                .collect::<Vec<_>>();
-            if !readable.is_empty() {
-                lines.push(format!("{ALIASES_PREFIX} {}", readable.join(", ")));
-            }
             continue;
         }
         match trimmed.strip_prefix("```") {
@@ -820,20 +889,17 @@ mod tests {
 
         assert!(
             markdown.starts_with(
-                "```macaulay2\nscan\n```\n`CompiledFunction` · package `Core`\n\n---\n\nApply"
+                "```macaulay2\nscan\n```\nprotected · method function\n- **class** `CompiledFunction`\n- **package** `Core`\n\n**Methods**"
             ),
             "{markdown}"
         );
-        assert!(
-            markdown.contains("- **Aliases:** `Core$scan`\n"),
-            "{markdown}"
-        );
+        assert!(markdown.contains("\n\n---\n\nApply"), "{markdown}");
         for hidden in [
             "# scan",
             "_undocumented_",
             "**Package:**",
             "**Class:**",
-            "**Signatures**",
+            "Aliases",
         ] {
             assert!(!markdown.contains(hidden), "{hidden} in {markdown}");
         }
@@ -865,8 +931,8 @@ mod tests {
             ))
         };
 
-        assert!(hover_of("Strategy").contains("**Option of** `compute`"));
-        assert!(hover_of("Fast").contains("**Option value of** `compute.Strategy`"));
+        assert!(hover_of("Strategy").contains("- **option of** `compute`"));
+        assert!(hover_of("Fast").contains("- **option value of** `compute.Strategy`"));
     }
 
     #[test]
@@ -926,8 +992,9 @@ mod tests {
             ))
         };
 
-        assert!(hover_of("kernel")
-            .contains("**Signatures**\n```macaulay2\nkernel(RingMap) -> Ideal\n```"));
+        assert!(
+            hover_of("kernel").contains("**Methods**\n```macaulay2\nkernel(RingMap) -> Ideal\n```")
+        );
         assert!(hover_of("=>").contains("Thing => Thing -> Option"));
     }
 
@@ -947,7 +1014,10 @@ mod tests {
             None,
         ));
 
-        assert!(markdown.contains("returns `MethodFunction`"), "{markdown}");
+        assert!(
+            markdown.contains("- **typical value** `MethodFunction`"),
+            "{markdown}"
+        );
     }
 
     #[test]

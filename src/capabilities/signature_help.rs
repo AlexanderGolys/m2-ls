@@ -115,18 +115,7 @@ fn append_options(
     let labels = options
         .iter()
         .map(|option| {
-            let accepted = option
-                .accepted_types
-                .iter()
-                .chain(&option.possible_values)
-                .map(ObjectName::name)
-                .collect::<Vec<_>>()
-                .join(" | ");
-            let label = if accepted.is_empty() {
-                format!("{} => …", option.name)
-            } else {
-                format!("{} => {accepted}", option.name)
-            };
+            let label = option.to_string();
             if current == Some(option.name.name()) {
                 signature.active_parameter = Some(parameters.len() as u32);
             }

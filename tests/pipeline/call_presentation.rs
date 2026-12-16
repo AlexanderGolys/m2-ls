@@ -190,7 +190,7 @@ async fn declarations_and_fixed_calls_report_their_contracts() {
 }
 
 /// Option declarations in the current file supply completions without
-/// requiring a catalog record for the user-defined function.
+/// requiring a catalog record for the function the file defines.
 #[tokio::test]
 async fn local_option_declarations_supply_completions() {
     let source = "f = method(Options => {Limit => 1})\nf ZZ := opts -> n -> n\nf(2, Lim)\n";

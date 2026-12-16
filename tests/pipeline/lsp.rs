@@ -11,6 +11,12 @@ use crate::support::{
 
 const SOURCE: &str = include_str!("../fixtures/capability_spectrum.m2");
 
+/// Whether the hover `markdown` describes a binding of the document rather
+/// than a catalog object: only such a hover tags the binding's scope.
+fn states_a_document_binding(markdown: &str) -> bool {
+    markdown.contains("· local") || markdown.contains("· global")
+}
+
 async fn code_actions_at(
     server: &mut LspProcess,
     uri: &str,
@@ -297,7 +303,7 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
     assert!(
         hover["contents"]["value"]
             .as_str()
-            .is_some_and(|markdown| markdown.contains("package `JSON`")),
+            .is_some_and(|markdown| markdown.contains("- **package** `JSON`")),
         "imported package hover should survive the entire server pipeline: {hover}"
     );
     for occurrence in [1, 5] {
@@ -310,7 +316,7 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
         assert!(
             source_hover["contents"]["value"]
                 .as_str()
-                .is_some_and(|markdown| markdown.contains("user-defined")),
+                .is_some_and(states_a_document_binding),
             "source definitions should own toJSON before the import and after the later redefinition: {source_hover}"
         );
     }
@@ -322,9 +328,9 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
             )
             .await;
         assert!(
-            reassigned_hover["contents"]["value"]
-                .as_str()
-                .is_some_and(|markdown| markdown.contains(&format!("`{expected_type}` · "))),
+            reassigned_hover["contents"]["value"].as_str().is_some_and(
+                |markdown| markdown.contains(&format!("- **class** `{expected_type}`"))
+            ),
             "reassignment types should be source ordered: {reassigned_hover}"
         );
     }
@@ -337,7 +343,9 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
     // The other document's own global `toJSON` is visible across the
     // workspace, as its definition is; the package's object is not.
     assert!(
-        !unimported_hover.to_string().contains("package `JSON`"),
+        !unimported_hover
+            .to_string()
+            .contains("- **package** `JSON`"),
         "loading JSON in one document must not register it in another: {unimported_hover}"
     );
 
@@ -904,7 +912,7 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
     assert!(
         changed_hover["contents"]["value"]
             .as_str()
-            .is_some_and(|markdown| markdown.contains("user-defined binding")),
+            .is_some_and(states_a_document_binding),
         "incremental document updates should rebuild analysis: {changed_hover}"
     );
 
@@ -942,7 +950,7 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
     assert!(
         formerly_imported_hover["contents"]["value"]
             .as_str()
-            .is_some_and(|markdown| markdown.contains("user-defined")),
+            .is_some_and(states_a_document_binding),
         "removing an import must rederive source-ordered object visibility: {formerly_imported_hover}"
     );
 
@@ -974,7 +982,7 @@ async fn example_document_exercises_the_capability_spectrum_over_stdio() {
     assert!(
         replacement_hover["contents"]["value"]
             .as_str()
-            .is_some_and(|markdown| markdown.contains("`ZZ` · ")),
+            .is_some_and(|markdown| markdown.contains("- **class** `ZZ`")),
         "a full-content change must replace and reanalyze the document: {replacement_hover}"
     );
 
@@ -1083,7 +1091,7 @@ async fn package_objects_become_visible_only_after_their_source_inclusion() {
     assert!(
         after["contents"]["value"]
             .as_str()
-            .is_some_and(|markdown| markdown.contains("package `JSON`")),
+            .is_some_and(|markdown| markdown.contains("- **package** `JSON`")),
         "JSON must be registered after needsPackage: {after}"
     );
 
@@ -1745,7 +1753,7 @@ async fn package_documentation_reaches_hover_across_the_workspace() {
             .await,
     );
     for expected in [
-        "user-defined method function",
+        "method function",
         "doubles a number",
         "## Usage",
         "## Parameters\n\n- **x** — `ZZ`",

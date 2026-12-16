@@ -35,6 +35,7 @@ mod typechecker;
 pub use evaluation::Evaluator;
 pub use known_value::{KnownValue, MatrixShape};
 pub use output_history::{CellOutput, OutputHistory, OutputKnowledge, OutputReference};
+pub use ring::lineage::RingLineage;
 pub use ring::RingVariableError;
 pub use symbol_import::{ImportedSymbol, SymbolImport};
 
@@ -43,6 +44,7 @@ use m2_syn::nodes::{
 };
 use m2_syn::Token;
 use std::collections::{HashMap, HashSet};
+use std::fmt::{self, Display, Formatter};
 use std::iter;
 use std::ops::Deref;
 use syntax_roles::PropertyAccess;
@@ -200,6 +202,16 @@ pub enum Dispatch {
     Fixed(usize),
 }
 
+/// The arity as hover states it: `2`, or `any` for a variadic function.
+impl Display for Dispatch {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Variadic => formatter.write_str("any"),
+            Self::Fixed(arity) => arity.fmt(formatter),
+        }
+    }
+}
+
 /// What a method function looks its method up by, for one argument: the
 /// argument's class, as `Dispatch => Thing` declares, or the argument
 /// itself, which must then be a type, as `Dispatch => Type` declares.
@@ -237,6 +249,33 @@ impl DispatchKey {
         } else {
             None
         }
+    }
+}
+
+/// The key as the `Dispatch` option declares it: `Thing` or `Type`.
+impl Display for DispatchKey {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let declaring = match self {
+            Self::Class => CoreType::Thing,
+            Self::Itself => CoreType::Type,
+        };
+        write!(formatter, "{}", declaring.object_name())
+    }
+}
+
+/// The value of the `Dispatch` option declaring the keys: `Thing`, `Type`,
+/// or the list `{Type, Thing}`.
+impl Display for DispatchKeys {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        if self.listed.is_empty() {
+            return write!(formatter, "{}", self.rest);
+        }
+        let listed = self
+            .listed
+            .iter()
+            .map(DispatchKey::to_string)
+            .collect::<Vec<_>>();
+        write!(formatter, "{{{}}}", listed.join(", "))
     }
 }
 
@@ -431,6 +470,18 @@ impl MethodOptions {
     pub fn admits_options(self) -> bool {
         matches!(self, Self::Table | Self::Forwarded | Self::TableOrForwarded)
     }
+
+    /// How the options reach the installed functions, in the words of the
+    /// table above; `None` when that is not known.
+    pub fn description(self) -> Option<&'static str> {
+        match self {
+            Self::Absent => Some("none, methods are `x -> …`"),
+            Self::Table => Some("as a table, methods are `o -> x -> …`"),
+            Self::Forwarded => Some("forwarded, methods are `{…} >> o -> x -> …`"),
+            Self::TableOrForwarded => Some("as a table or forwarded"),
+            Self::Unrecorded => None,
+        }
+    }
 }
 
 /// A list declaring the options a function takes, with their defaults. Only
@@ -619,6 +670,21 @@ impl FunctionInfo {
     /// a call of three or more arguments pairwise.
     pub fn is_binary_method(&self) -> bool {
         self.runtime_class == Some(CoreType::MethodFunctionBinary)
+    }
+
+    /// How a method function passes options to its methods; `None` for a
+    /// plain function.
+    pub fn method_options(&self) -> Option<MethodOptions> {
+        match self.kind {
+            LocalFunctionKind::Method(options) => Some(options),
+            LocalFunctionKind::Plain => None,
+        }
+    }
+
+    /// The catalog callable this value is, as `f = det` makes `f` the
+    /// library's `det`.
+    pub fn indexed_callable(&self) -> Option<&ObjectName> {
+        self.indexed_callable.as_ref()
     }
 }
 

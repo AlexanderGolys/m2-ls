@@ -1,12 +1,15 @@
 //! The layout every hover shares, after rust-analyzer's: the Macaulay2 code
-//! the name stands for, a line of facts about it, what the hovered call site
-//! narrows it to, and its documentation below a rule.
+//! the name stands for, a line of tags saying what it is, a list of what is
+//! known about it, its signatures, and its documentation below a rule.
 //!
 //! ````markdown
 //! ```macaulay2
 //! isPrime(ZZ) -> Boolean
 //! ```
-//! `MethodFunctionWithOptions` · package `Core`
+//! method function · protected
+//! - **class** `MethodFunctionWithOptions`
+//! - **package** `Core`
+//! - **options** `Strategy => Symbol`
 //!
 //! **Also possible for this call**
 //! ```macaulay2
@@ -30,41 +33,41 @@ use crate::macaulay2::Macaulay2Conventions;
 /// comment saying it goes on.
 const MAX_CODE_LINES: usize = 12;
 
-/// The most entries a section lists; the rest are counted.
+/// The most entries a section or a listing field shows; the rest are counted.
 const MAX_SECTION_ENTRIES: usize = 15;
 
 /// The Markdown of one hover, assembled part by part.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoverLayout {
-    /// Source example or code fragment retained for presentation.
+    /// The code the hovered name stands for: its declaration, a signature,
+    /// or the bare name.
     code: String,
-    /// Short semantic facts displayed before longer documentation.
-    facts: Vec<String>,
-    /// Ordered sections composing the hover response.
+    /// Short words saying what the object is: `ring · type · global`.
+    tags: Vec<String>,
+    /// What is known about the object, label by label.
+    fields: Vec<HoverField>,
+    /// Titled code blocks between the fields and the documentation.
     sections: Vec<HoverSection>,
-    /// Documentation extracted from the current document or selected object.
+    /// The documentation page, Markdown.
     documentation: Option<String>,
 }
 
-/// A titled part of a hover between its facts and its documentation.
+/// One labelled fact of a hover: `class` `ZZ`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct HoverSection {
-    /// User-facing title of the proposed action.
-    title: String,
-    /// Items accumulated in presentation order.
-    entries: Vec<String>,
-    /// Body of the represented documentation section.
-    content: SectionContent,
+struct HoverField {
+    /// What the value is of.
+    label: String,
+    /// Markdown of the value.
+    value: String,
 }
 
-/// What the entries of a [`HoverSection`] are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum SectionContent {
-    /// Lines of Macaulay2 code, such as signatures, shown as one code block.
-    Code,
-    /// Names, shown inline as code, separated by commas.
-    Names,
+/// A titled block of Macaulay2 code, such as signatures, one entry a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HoverSection {
+    /// What the code lines are.
+    title: String,
+    /// The code lines, in presentation order.
+    entries: Vec<String>,
 }
 
 impl HoverLayout {
@@ -73,25 +76,71 @@ impl HoverLayout {
     pub fn new(code: impl Into<String>) -> Self {
         Self {
             code: code.into(),
-            facts: Vec::new(),
+            tags: Vec::new(),
+            fields: Vec::new(),
             sections: Vec::new(),
             documentation: None,
         }
     }
 
-    /// Add `fact` to the line of facts under the code, such as the class of
-    /// the object or the package defining it.
-    pub fn with_fact(mut self, fact: impl Into<String>) -> Self {
-        self.facts.push(fact.into());
+    /// `text` as inline code.
+    pub fn inline_code(text: impl Display) -> String {
+        format!("`{text}`")
+    }
+
+    /// Add `tag` to the line under the code saying what the object is.
+    pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
+        self.tags.push(tag.into());
         self
     }
 
-    /// Add the section `title` of `entries`, which are `content`. A section
-    /// without entries is left out.
+    /// Add every one of `tags`.
+    pub fn with_tags(self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        tags.into_iter().fold(self, Self::with_tag)
+    }
+
+    /// Add the fact `label` with the Markdown `value`; nothing when it is
+    /// unknown.
+    pub fn with_field(mut self, label: &str, value: Option<impl Into<String>>) -> Self {
+        if let Some(value) = value {
+            self.fields.push(HoverField {
+                label: label.to_string(),
+                value: value.into(),
+            });
+        }
+        self
+    }
+
+    /// Add the fact `label` listing the Markdown `items`, comma-separated and
+    /// cut after [`MAX_SECTION_ENTRIES`]; nothing when there are none.
+    pub fn with_listing(self, label: &str, items: impl IntoIterator<Item = String>) -> Self {
+        let items = items.into_iter().collect::<Vec<_>>();
+        let hidden = items.len().saturating_sub(MAX_SECTION_ENTRIES);
+        let mut listing = items[..items.len() - hidden].join(", ");
+        if hidden > 0 {
+            listing.push_str(&format!(", and {hidden} more"));
+        }
+        self.with_field(label, (!items.is_empty()).then_some(listing))
+    }
+
+    /// Add the fact `label` listing the `names` as inline code.
+    pub fn with_names(self, label: &str, names: impl IntoIterator<Item = impl Display>) -> Self {
+        self.with_listing(label, names.into_iter().map(Self::inline_code))
+    }
+
+    /// Add the fact `label` naming `names` in order as inline code joined by
+    /// arrows, the chain `EngineRing` → `Ring` → `Thing` of a type's
+    /// ancestors.
+    pub fn with_chain(self, label: &str, names: impl IntoIterator<Item = impl Display>) -> Self {
+        let chain = names.into_iter().map(Self::inline_code).collect::<Vec<_>>();
+        self.with_field(label, (!chain.is_empty()).then(|| chain.join(" → ")))
+    }
+
+    /// Add the section `title` of code lines `entries`, cut after
+    /// [`MAX_SECTION_ENTRIES`]. A section without entries is left out.
     pub fn with_section(
         mut self,
         title: impl Into<String>,
-        content: SectionContent,
         entries: impl IntoIterator<Item = String>,
     ) -> Self {
         let entries = entries.into_iter().collect::<Vec<_>>();
@@ -99,7 +148,6 @@ impl HoverLayout {
             self.sections.push(HoverSection {
                 title: title.into(),
                 entries,
-                content,
             });
         }
         self
@@ -145,57 +193,52 @@ impl HoverLayout {
             lines[..MAX_CODE_LINES].join("\n")
         )
     }
+
+    /// The tags and the fields, the block directly under the code.
+    fn summary(&self) -> Option<String> {
+        let lines = (!self.tags.is_empty())
+            .then(|| self.tags.join(" · "))
+            .into_iter()
+            .chain(self.fields.iter().map(HoverField::to_string))
+            .collect::<Vec<_>>();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
 }
 
-impl HoverSection {
-    /// Renders the accumulated hover sections as Markdown.
-    fn render(&self) -> String {
+impl Display for HoverField {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        write!(formatter, "- **{}** {}", self.label, self.value)
+    }
+}
+
+impl Display for HoverSection {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         let hidden = self.entries.len().saturating_sub(MAX_SECTION_ENTRIES);
-        let shown = &self.entries[..self.entries.len() - hidden];
-        match self.content {
-            SectionContent::Code => {
-                let mut code = shown.join("\n");
-                if hidden > 0 {
-                    code.push_str(&format!("\n-- … {hidden} more"));
-                }
-                format!("**{}**\n{}", self.title, HoverLayout::fenced_code(&code))
-            }
-            SectionContent::Names => {
-                let mut names = shown
-                    .iter()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if hidden > 0 {
-                    names.push_str(&format!(", and {hidden} more"));
-                }
-                format!("**{}** {names}", self.title)
-            }
+        let mut code = self.entries[..self.entries.len() - hidden].join("\n");
+        if hidden > 0 {
+            code.push_str(&format!("\n-- … {hidden} more"));
         }
+        write!(
+            formatter,
+            "**{}**\n{}",
+            self.title,
+            HoverLayout::fenced_code(&code)
+        )
     }
 }
 
 impl Display for HoverLayout {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        let mut blocks = vec![Self::fenced_code(&self.shown_code())];
-        if !self.facts.is_empty() {
-            blocks.push(self.facts.join(" · "));
+        // The summary directly under the code block belongs to it.
+        write!(formatter, "{}", Self::fenced_code(&self.shown_code()))?;
+        if let Some(summary) = self.summary() {
+            write!(formatter, "\n{summary}")?;
         }
-        blocks.extend(self.sections.iter().map(HoverSection::render));
+        for section in &self.sections {
+            write!(formatter, "\n\n{section}")?;
+        }
         if let Some(documentation) = &self.documentation {
-            blocks.push("---".to_string());
-            blocks.push(documentation.clone());
-        }
-        // A fact line directly under the code block belongs to it.
-        let (code, rest) = blocks.split_first().expect("a hover always shows code");
-        write!(formatter, "{code}")?;
-        for (index, block) in rest.iter().enumerate() {
-            let separator = if index == 0 && !self.facts.is_empty() {
-                "\n"
-            } else {
-                "\n\n"
-            };
-            write!(formatter, "{separator}{block}")?;
+            write!(formatter, "\n\n---\n\n{documentation}")?;
         }
         Ok(())
     }
@@ -206,23 +249,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hover_lays_out_code_facts_sections_and_documentation() {
+    fn hover_lays_out_code_summary_sections_and_documentation() {
         let hover = HoverLayout::new("isPrime(ZZ) -> Boolean")
-            .with_fact("`MethodFunction`")
-            .with_fact("package `Core`")
+            .with_tag("method function")
+            .with_field("package", Some("`Core`"))
+            .with_names("option of", Vec::<String>::new())
             .with_section(
                 "Also possible for this call",
-                SectionContent::Code,
                 ["isPrime(Ideal) -> Boolean".to_string()],
             )
-            .with_section("Option of", SectionContent::Names, Vec::new())
             .with_documentation(Some("Whether a number is prime.\n".to_string()));
 
         assert_eq!(
             hover.to_string(),
             concat!(
                 "```macaulay2\nisPrime(ZZ) -> Boolean\n```\n",
-                "`MethodFunction` · package `Core`\n\n",
+                "method function\n- **package** `Core`\n\n",
                 "**Also possible for this call**\n```macaulay2\nisPrime(Ideal) -> Boolean\n```\n\n",
                 "---\n\n",
                 "Whether a number is prime.",
@@ -231,13 +273,13 @@ mod tests {
     }
 
     #[test]
-    fn long_code_and_sections_are_cut() {
+    fn long_code_and_listings_are_cut() {
         let code = (0..20)
             .map(|line| format!("x{line} = {line}"))
             .collect::<Vec<_>>();
         let names = (0..20).map(|index| format!("f{index}"));
         let hover = HoverLayout::new(code.join("\n"))
-            .with_section("Option of", SectionContent::Names, names)
+            .with_names("option of", names)
             .to_string();
 
         assert!(hover.contains("x11 = 11\n-- … 8 more lines\n```"));

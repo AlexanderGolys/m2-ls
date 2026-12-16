@@ -7,6 +7,7 @@
 
 mod corpus;
 
+use std::fmt::{self, Display, Formatter};
 use std::mem;
 use std::path::PathBuf;
 use tower_lsp::lsp_types::{Position, Range as TextRange};
@@ -167,6 +168,13 @@ impl Record {
         iter::once(self.name.clone()).chain(self.aliases.iter().map(ObjectName::new))
     }
 
+    /// The other names the corpus files the object under: `json` and
+    /// `JSON$toJSON` for `toJSON`, and the documentation keys of its
+    /// methods, `toJSON(ZZ)`.
+    pub fn aliases(&self) -> &[String] {
+        &self.aliases
+    }
+
     /// The definition span the corpus recorded, when `locate` found one.
     pub fn source_location(&self) -> Option<&IndexedSourceLocation> {
         self.source_location.as_ref()
@@ -210,6 +218,29 @@ pub struct CallableOption {
     pub possible_values: Vec<ObjectName>,
     /// The types its value may have, as documented; empty when unknown.
     pub accepted_types: Vec<ObjectName>,
+}
+
+/// What an option is shown to take when nothing is known of its value.
+const UNKNOWN_OPTION_VALUE: &str = "…";
+
+/// The option as a call writes it, with what its value may be:
+/// `Strategy => Linear | Quadratic`, `DegreeLimit => ZZ | List`, or
+/// `Verbose => …` when nothing is known of the value.
+impl Display for CallableOption {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let accepted = self
+            .accepted_types
+            .iter()
+            .chain(&self.possible_values)
+            .map(ObjectName::name)
+            .collect::<Vec<_>>();
+        let value = if accepted.is_empty() {
+            UNKNOWN_OPTION_VALUE.to_string()
+        } else {
+            accepted.join(" | ")
+        };
+        write!(formatter, "{} => {value}", self.name)
+    }
 }
 
 /// How a function takes options, which decides the names a call may pass.
