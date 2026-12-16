@@ -238,6 +238,25 @@ impl Macaulay2Conventions {
     /// …) and the `doc` function of `SimpleDoc`.
     pub const DOCUMENTATION_PACKAGES: [&str; 2] = ["Text", "SimpleDoc"];
 
+    /// What separates a package from the key in a documentation tag naming
+    /// another package's page: `TO "Macaulay2Doc :: ideal"`.
+    pub const DOCUMENT_TAG_PACKAGE_SEPARATOR: &str = "::";
+
+    /// The package writing the documentation of [`Self::CORE`]: Core
+    /// is loaded before any documentation can be, so its pages live in a
+    /// package of their own.
+    pub const CORE_DOCUMENTATION_PACKAGE: &str = "Macaulay2Doc";
+
+    /// The package whose sources write the documentation of `package`: its
+    /// own, but [`Self::CORE_DOCUMENTATION_PACKAGE`] for Core.
+    pub fn documentation_package(package: &str) -> &str {
+        if package == Self::CORE {
+            Self::CORE_DOCUMENTATION_PACKAGE
+        } else {
+            package
+        }
+    }
+
     /// The language Markdown code blocks of Macaulay2 code are tagged with:
     /// the name of its tree-sitter grammar, by which editors highlight them.
     pub const MARKDOWN_CODE_LANGUAGE: &str = "macaulay2";

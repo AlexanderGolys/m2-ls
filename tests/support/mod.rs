@@ -512,6 +512,16 @@ pub(crate) fn response_array(result: &Value) -> &[Value] {
         .unwrap_or_else(|| panic!("expected an array response, got {result}"))
 }
 
+/// The locations a navigation response holds: its array, or the one location
+/// it answers with alone.
+pub(crate) fn response_locations(result: &Value) -> Vec<Value> {
+    match result {
+        Value::Array(locations) => locations.clone(),
+        Value::Object(_) => vec![result.clone()],
+        _ => panic!("expected locations, got {result}"),
+    }
+}
+
 /// Start lines of the diagnostics carrying `code`, in published order.
 pub(crate) fn diagnostic_lines(diagnostics: &[Value], code: &str) -> Vec<u64> {
     diagnostics

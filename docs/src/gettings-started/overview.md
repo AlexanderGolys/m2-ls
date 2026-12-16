@@ -50,8 +50,9 @@ tracking some compile-time computable characteristic, like a bound on dimension.
 
 [References](../navigating/references.md)
 : Finds uses of the selected binding, respecting local scopes and shadowing.
-  Globals and quoted documentation page titles are searched across the indexed
-  workspace. Page titles also support definition and declaration jumps.
+  Globals and documentation tags are searched across the indexed workspace. A
+  documentation link — a page title, a method or an optional argument — also
+  jumps to the key of the page it links to.
 
 [Rename](../navigating/rename.md)
 : Renames a user binding and its references together, including documentation

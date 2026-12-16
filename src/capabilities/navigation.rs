@@ -13,8 +13,9 @@ use tower_lsp::lsp_types::*;
 
 use crate::document::{DocumentSnapshot, SymbolAt, TargetSymbol};
 use crate::library_index::LibrarySources;
+use crate::macaulay2::Macaulay2Conventions;
 use crate::object_registry::ObjectName;
-use crate::package_documentation::DocumentationMarkupKind;
+use crate::package_documentation::{DocumentationMarkupKind, DocumentedSubject, TagRole};
 use crate::package_index::{is_package_import_trigger, PackageLoadingOption, SourceResolver};
 use crate::record_lsp::LspKnowledge;
 use crate::source::{SourceNavigation, SyntaxSource};
@@ -22,8 +23,8 @@ use crate::string_literal::LiteralSource;
 use crate::syntax::{BindingReferences, ExpressionSyntax};
 use crate::typesystem::TypeKnowledge;
 use crate::workspace_index::{
-    ImplementationKind, WorkspaceDefinitionKnowledge, WorkspaceImplementationKnowledge,
-    WorkspaceSymbolKnowledge,
+    ImplementationKind, WorkspaceDefinitionKnowledge, WorkspaceDocumentationKnowledge,
+    WorkspaceImplementationKnowledge, WorkspaceSymbolKnowledge,
 };
 
 /// The in-file references of the symbol at `position` as LSP locations.
@@ -100,7 +101,7 @@ pub fn goto_declaration_response(
     uri: &Url,
     position: Position,
     knowledge: &(impl LspKnowledge + ?Sized),
-    workspace_index: &(impl WorkspaceDefinitionKnowledge + ?Sized),
+    workspace_index: &(impl WorkspaceDefinitionKnowledge + WorkspaceDocumentationKnowledge + ?Sized),
     library: &LibrarySources,
 ) -> Option<GotoDeclarationResponse> {
     goto_symbol_response(
@@ -120,7 +121,7 @@ pub fn goto_definition_response(
     uri: &Url,
     position: Position,
     knowledge: &(impl LspKnowledge + ?Sized),
-    workspace_index: &(impl WorkspaceDefinitionKnowledge + ?Sized),
+    workspace_index: &(impl WorkspaceDefinitionKnowledge + WorkspaceDocumentationKnowledge + ?Sized),
     library: &LibrarySources,
 ) -> Option<GotoDefinitionResponse> {
     goto_symbol_response(
@@ -140,7 +141,7 @@ fn goto_symbol_response(
     uri: &Url,
     position: Position,
     knowledge: &(impl LspKnowledge + ?Sized),
-    workspace_index: &(impl WorkspaceDefinitionKnowledge + ?Sized),
+    workspace_index: &(impl WorkspaceDefinitionKnowledge + WorkspaceDocumentationKnowledge + ?Sized),
     library: &LibrarySources,
     target: NavigationTarget,
 ) -> Option<GotoDefinitionResponse> {
@@ -149,6 +150,21 @@ fn goto_symbol_response(
             uri.clone(),
             item.declaration,
         )));
+    }
+    // A page is what a documentation tag declares and defines; a tag no
+    // known page documents navigates as the name it holds, if any.
+    if let Some(mention) = document.documentation_tag_at(position) {
+        let pages = tag_pages(
+            &mention.subject,
+            uri,
+            position,
+            knowledge,
+            workspace_index,
+            library,
+        );
+        if !pages.is_empty() {
+            return locations_response(pages);
+        }
     }
     let cursor = document.cursor_syntax(position);
     let mention = document.symbol_mention_at(position);
@@ -289,6 +305,34 @@ fn goto_symbol_response(
             }),
         NavigationTarget::Definition => None,
     }
+}
+
+/// The keys of the pages documenting `subject`, the tag the document `uri`
+/// writes at `position`: the pages of the workspace, or else those the sources
+/// of the library package documenting it write, `Macaulay2Doc` for Core.
+fn tag_pages(
+    subject: &DocumentedSubject,
+    uri: &Url,
+    position: Position,
+    knowledge: &(impl LspKnowledge + ?Sized),
+    workspace_index: &(impl WorkspaceDocumentationKnowledge + ?Sized),
+    library: &LibrarySources,
+) -> Vec<Location> {
+    let tag = subject.tag();
+    let pages = workspace_index.tag_locations(&tag, uri, position, &[TagRole::Key]);
+    if !pages.is_empty() {
+        return pages;
+    }
+    let (qualifier, key) = tag.qualified();
+    let package = qualifier.or_else(|| {
+        let (package, _) = knowledge.get_record_with_package(subject.documented_name()?)?;
+        Some(ObjectName::new(
+            Macaulay2Conventions::documentation_package(&package),
+        ))
+    });
+    library.locations(uri, package, |sources| {
+        sources.tag_locations_in(None, key, &[TagRole::Key])
+    })
 }
 
 /// Source locations of the runtime classes inferred for the selected value.

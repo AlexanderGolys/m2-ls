@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use crate::support::{document_position, position, response_array, DocumentSession};
+use crate::support::{
+    document_position, position, response_array, response_locations, DocumentSession,
+};
 
 async fn replace_and_assert_diagnostic(
     session: &mut DocumentSession,
@@ -6527,7 +6529,7 @@ async fn quoted_documentation_titles_support_navigation_and_references() {
                 document_position(&uri, position(source, "\"Guide to rings\"", 1)),
             )
             .await;
-        let locations = response_array(&response);
+        let locations = response_locations(&response);
         assert_eq!(locations.len(), 1, "{response}");
         assert_eq!(locations[0]["uri"], uri);
         assert_eq!(
@@ -6574,7 +6576,7 @@ async fn documentation_title_navigation_respects_package_qualification() {
                 document_position(&uri, position(source, title, occurrence)),
             )
             .await;
-        let locations = response_array(&response);
+        let locations = response_locations(&response);
         assert_eq!(locations.len(), 1, "{response}");
         assert_eq!(locations[0]["uri"] == uri, own, "{response}");
         let refs = session.request("textDocument/references", json!({"textDocument": {"uri": uri}, "position": position(source, title, occurrence), "context": {"includeDeclaration": false}})).await;
@@ -6601,7 +6603,7 @@ async fn single_word_overview_titles_navigate_to_their_key() {
         )
         .await;
     assert_eq!(
-        response_array(&response)[0]["range"]["start"],
+        response_locations(&response)[0]["range"]["start"],
         position(source, "\"Introduction\"", 0)
     );
     session.shutdown().await;

@@ -368,16 +368,21 @@ impl HypertextMarkdown {
 
     /// The parts of a `TO`, `TOH`, or `TO2` link: the key it links to and, for
     /// `TO2`, the text it shows instead. `TO2` takes them as a sequence,
-    /// `TO2(key, "text")`, or as a list, `TO2 {key, "text"}`.
+    /// `TO2(key, "text")`, or as a list, `TO2 {key, "text"}`; `TO` and `TOH`
+    /// take the key alone, a sequence being a method's key: `TO (f, ZZ)`.
     fn link_parts(call: &ExprBinary) -> Option<Vec<&Expr>> {
         let (function, argument) = markup_call(call)?;
         if !matches!(function.rendering(), MarkupRendering::Link) {
             return None;
         }
+        if function != MarkupFunction::TO2 {
+            return Some(vec![match argument {
+                Expr::Paren(_) => argument.contained_expressions().into_iter().next()?,
+                _ => argument,
+            }]);
+        }
         Some(match Self::arguments(argument)[..] {
-            [list @ Expr::List(_)] if function == MarkupFunction::TO2 => {
-                list.contained_expressions()
-            }
+            [list @ Expr::List(_)] => list.contained_expressions(),
             ref parts => parts.to_vec(),
         })
     }

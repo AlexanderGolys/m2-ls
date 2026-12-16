@@ -2,7 +2,10 @@
 
 use serde_json::json;
 
-use crate::support::{response_array, DocumentSession, LspProcess, TestWorkspace};
+use crate::support::{
+    document_position, position, response_array, response_locations, DocumentSession, LspProcess,
+    TestWorkspace,
+};
 
 /// Public exports are checked before documentation begins, with one warning per
 /// export string. Private assignments and ordinary scripts need no documentation.
@@ -238,4 +241,59 @@ async fn loaded_hypertext_pages_see_their_markup_and_rewrite_as_simple_doc() {
         edit["newText"].as_str().unwrap_or_default()
     );
     server.shutdown().await;
+}
+
+/// A link to a method or an optional argument, in SimpleDoc or hypertext,
+/// navigates to the key of the page documenting it, and the key finds its
+/// links; the names a tag holds still navigate to their code.
+#[tokio::test]
+async fn method_and_option_tags_navigate_between_keys_and_links() {
+    let source = concat!(
+        "newPackage \"P\"\nexport {\"area\", \"Scale\"}\n",
+        "area = method(Options => {Scale => 1})\narea ZZ := o -> n -> n\n",
+        "beginDocumentation()\n",
+        "doc ///\nKey\n  (area, ZZ)\n  [area, Scale]\nDescription\n  Text\n    @TO (area, ZZ)@\n///\n",
+        "document {Key => Scale, PARA {TO (area, ZZ), TO [area, Scale]}}\n",
+    );
+    let mut session = DocumentSession::open(source).await;
+    let uri = session.uri().to_string();
+    let definition = async |session: &mut DocumentSession, needle, occurrence| {
+        let response = session
+            .request(
+                "textDocument/definition",
+                document_position(&uri, position(source, needle, occurrence)),
+            )
+            .await;
+        response_locations(&response)
+            .iter()
+            .map(|location| location["range"]["start"].clone())
+            .collect::<Vec<_>>()
+    };
+    for (key, links) in [("(area, ZZ)", 2), ("[area, Scale]", 1)] {
+        for link in 1..=links {
+            assert_eq!(
+                definition(&mut session, key, link).await,
+                vec![position(source, key, 0)],
+                "{key} #{link}"
+            );
+        }
+        for (include, count) in [(false, links), (true, links + 1)] {
+            let references = session
+                .request(
+                    "textDocument/references",
+                    json!({
+                        "textDocument": {"uri": uri},
+                        "position": position(source, key, 0),
+                        "context": {"includeDeclaration": include}
+                    }),
+                )
+                .await;
+            assert_eq!(response_array(&references).len(), count, "{references}");
+        }
+    }
+    assert_eq!(
+        definition(&mut session, "area, ZZ)@", 0).await,
+        vec![position(source, "area = method", 0)]
+    );
+    session.shutdown().await;
 }

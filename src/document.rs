@@ -13,7 +13,7 @@ use crate::init_file::InitFileDirective;
 use crate::node_metadata::SyntaxSnapshot;
 use crate::object_hierarchy::{HierarchyObject, NamespaceId};
 use crate::object_registry::{ObjectId, ObjectKnowledge, ObjectName, ObjectRegistry};
-use crate::package_documentation::{DocumentationTextTag, PackageDocumentation};
+use crate::package_documentation::{PackageDocumentation, TagMention};
 use crate::package_index::{collect_imported_packages_in_tree, PackageImport, SourceResolver};
 use crate::source::{ByteRange, DocumentSource, SourceNavigation, SymbolMention, SyntaxSource};
 use crate::source_package::{
@@ -730,16 +730,22 @@ impl DocumentSnapshot {
         &self.package_documentation
     }
 
-    /// A quoted page title under the cursor that does not resolve to a source or indexed symbol.
-    /// Single-word overview titles navigate as pages, while quoted symbol names keep code navigation.
-    pub fn documentation_text_tag_at(&self, position: Position) -> Option<&DocumentationTextTag> {
-        let tag = self.package_documentation.text_tag_at(position)?;
-        (self.source_symbol_at(&tag.title, position).is_none()
-            && self
-                .object_registry()
-                .object_id_at(&ObjectName::new(&tag.title), position)
-                .is_none())
-        .then_some(tag)
+    /// The documentation tag the cursor at `position` is on, unless it is on
+    /// a name the tag holds that names a definition: the `f` of `(f, ZZ)`, or
+    /// the string `"f"`, navigate as `f`. A title, the brackets and commas of
+    /// a key, and a name nothing defines navigate as the tag.
+    pub fn documentation_tag_at(&self, position: Position) -> Option<&TagMention> {
+        let mention = self.package_documentation.tag_mention_at(position)?;
+        let names_definition = self
+            .symbol_occurrence_at(position)
+            .is_some_and(|(name, _)| {
+                self.source_symbol_at(name, position).is_some()
+                    || self
+                        .object_registry()
+                        .object_id_at(&ObjectName::new(name), position)
+                        .is_some()
+            });
+        (!names_definition).then_some(mention)
     }
 
     /// The code the document runs in package sessions — its TEST blocks and

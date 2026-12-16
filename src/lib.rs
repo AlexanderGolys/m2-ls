@@ -129,13 +129,15 @@ use crate::diagnostics::DiagnosticCode;
 use crate::macaulay2::Macaulay2Conventions;
 use crate::object_hierarchy::{HierarchySnapshot, WorkspaceHierarchy};
 use crate::object_registry::ObjectRegistry;
+use crate::package_documentation::TagRole;
 use crate::semantic_token::M2SemanticToken;
 use crate::settings::{
     LogLevel, ParsedSettings, ProjectConfiguration, ServerSettings, SettingProblem, SettingsStore,
 };
 use crate::source::{DocumentSource, SourceNavigation};
 use crate::workspace_index::{
-    WorkspaceDefinitionKnowledge, WorkspaceIndex, WorkspaceSymbolKnowledge, WorkspaceView,
+    WorkspaceDefinitionKnowledge, WorkspaceDocumentationKnowledge, WorkspaceIndex,
+    WorkspaceSymbolKnowledge, WorkspaceView,
 };
 
 /// The language server's state for one client session: the open documents, the
@@ -2030,13 +2032,17 @@ impl LanguageServer for Backend {
                         .collect(),
                 ));
             }
-            if let Some(tag) = document.documentation_text_tag_at(position) {
-                return Ok(Some(self.workspace_index.documentation_text_locations(
+            if let Some(mention) = document.documentation_tag_at(position) {
+                let roles: &[TagRole] = if include_declaration {
+                    &[TagRole::Key, TagRole::Link]
+                } else {
+                    &[TagRole::Link]
+                };
+                return Ok(Some(self.workspace_index.tag_locations(
+                    &mention.subject.tag(),
                     uri,
                     position,
-                    &tag.title,
-                    false,
-                    include_declaration,
+                    roles,
                 )));
             }
         }
@@ -2290,16 +2296,6 @@ impl LanguageServer for Backend {
     ) -> Result<Option<GotoDefinitionResponse>> {
         let uri = &params.text_document_position_params.text_document.uri;
         let position = params.text_document_position_params.position;
-        if let Some(document) = self.documents.get(uri) {
-            if let Some(tag) = document.documentation_text_tag_at(position) {
-                let locations = self
-                    .workspace_index
-                    .documentation_text_locations(uri, position, &tag.title, true, true);
-                return Ok(
-                    (!locations.is_empty()).then_some(GotoDefinitionResponse::Array(locations))
-                );
-            }
-        }
         Ok(self
             .navigate(uri, position, |document, knowledge, workspace, library| {
                 goto_definition_response(
@@ -2321,16 +2317,6 @@ impl LanguageServer for Backend {
     ) -> Result<Option<GotoDeclarationResponse>> {
         let uri = &params.text_document_position_params.text_document.uri;
         let position = params.text_document_position_params.position;
-        if let Some(document) = self.documents.get(uri) {
-            if let Some(tag) = document.documentation_text_tag_at(position) {
-                let locations = self
-                    .workspace_index
-                    .documentation_text_locations(uri, position, &tag.title, true, true);
-                return Ok(
-                    (!locations.is_empty()).then_some(GotoDefinitionResponse::Array(locations))
-                );
-            }
-        }
         Ok(self
             .navigate(uri, position, |document, knowledge, workspace, library| {
                 goto_declaration_response(

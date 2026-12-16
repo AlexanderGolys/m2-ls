@@ -70,16 +70,43 @@ serve as file hints and are checked against the installed source.
 > are installed; otherwise it returns nothing rather than a guessed location.
 > Source always wins: a name with Macaulay2 code never jumps to its docs.
 
+## Documentation tags
+
+A documentation tag names a help page: a `Key` the page documents, or what a
+`TO`, `TOH` or `TO2` link, a `SeeAlso` entry or a `Subnodes` entry points to.
+**Go to definition** and **Go to declaration** on a link jump to the `Key` of
+the page it links to, in SimpleDoc or hypertext documentation:
+
+```m2
+doc ///
+Key
+  (area, ZZ)
+  [area, Scale]
+  "Using areas"
+Description
+  Text
+    See @TO (area, ZZ)@, @TO [area, Scale]@ and @TO "Using areas"@.
+///
+```
+
+Each of the three links jumps to its key above. Pages match by the tag
+Macaulay2 files them under, so `TO (area, ZZ)` and `TO (area,ZZ)` name the
+same page, and so do `TO area` and `TO "area"`. A tag names a page of the
+current package; `"Complexes :: Complexes"` selects a package explicitly.
+When no page of the workspace matches, the jump goes to the page in the
+library package documenting the tag, when its sources are installed: the
+package its qualifier names, or the one defining the documented name. Core
+is documented by `Macaulay2Doc`, whose pages lie deeper than the library
+index searches, so Core's own pages are usually out of reach.
+
+A name inside a tag keeps navigating as that name: on `area` in
+`@TO (area, ZZ)@`, or on a string naming a symbol such as `TO "area"`, the
+jump goes to the code defining `area`. The brackets and commas of a method or
+option key, a page title, and a name nothing defines navigate as the tag.
+
 ## Fine print
 
 - Without library source, jumps into the library return no location; hover,
   signatures and types keep working from the downloaded and cached catalog.
 - [`sources.enabled = false`](../getting-started/configuration.md#sources)
   keeps navigation inside your own files.
-
-Quoted documentation page titles support **Go to definition** and **Go to
-declaration**: a link to `"Guide to rings"` jumps to its matching `Key` entry.
-The title may be used by `TO`, `TOH`, `TO2`, `SeeAlso`, or `Subnodes`, in SimpleDoc
-or hypertext lists. Titles resolve within the current package when known;
-`"PackageName :: Guide to rings"` selects a package explicitly. Symbol keys
-continue to navigate to their code definitions.

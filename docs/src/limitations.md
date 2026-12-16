@@ -15,6 +15,9 @@ that also sets its boundary.
   source, found next to `M2` or configured in `sources.packagePaths`; without it, the
   rest of the package knowledge remains available. Functions compiled into
   Macaulay2 have no source definition, so jumps to them return nothing.
+  A documentation link into the library reaches a page only within the first
+  128 files of the package's load sequence: most of `Macaulay2Doc`, which
+  documents Core, lies beyond them.
 - **Discovery and visibility differ.** The server indexes the repository `.m2`
   files below the editor's workspace roots nearest to the files you open (up
   to `workspace.indexFileLimit`), alongside explicit dependencies and

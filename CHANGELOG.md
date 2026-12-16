@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Documentation links navigate to the page they link to whatever their tag:
+  a method `TO (f, ZZ)`, an optional argument `TO [f, Limit]` or a page
+  title, in SimpleDoc or hypertext. Definition jumps to the page's `Key`,
+  in the workspace or else in the installed sources of the library package
+  documenting it; references on a key or a link list every link to the same
+  page. Before, only quoted page titles navigated. `TO (f, ZZ)` and
+  `TOH (f, ZZ)` are read as links to the method's page, no longer as links
+  to `f` showing `ZZ`.
+
 - Typing analyzes only the edited buffer. Other files, open or closed, see
   an edit once it is saved; until then the buffer is analyzed against the
   workspace as it was last linked. An edit that changes what the buffer

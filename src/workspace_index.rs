@@ -28,7 +28,9 @@ use crate::file_load::FileLoad;
 use crate::macaulay2::Macaulay2Conventions;
 use crate::object_hierarchy::HierarchySnapshot;
 use crate::object_registry::{ObjectName, ObjectRegistry};
-use crate::package_documentation::{DocumentationKey, DocumentationTextTag, DocumentedSubject};
+use crate::package_documentation::{
+    DocumentTag, DocumentationKey, DocumentedSubject, TagMention, TagRole,
+};
 use crate::package_index::{PackageImport, SourceResolver};
 use crate::semantic_token::{
     local_symbol_semantic_token, M2SemanticToken, M2SemanticTokenModifier, M2SemanticTokenType,
@@ -157,6 +159,16 @@ pub trait WorkspaceDocumentationKnowledge {
     /// The statement defining the global `name` that the document `exclude`
     /// sees in another file, as written.
     fn declaration_code(&self, name: &str, exclude: &Url) -> Option<String>;
+    /// Where the documentation writes `tag` in one of `roles`, for the tag
+    /// the document `viewer` writes at `position`: one naming no package
+    /// names a page of the package the document runs in there.
+    fn tag_locations(
+        &self,
+        tag: &DocumentTag,
+        viewer: &Url,
+        position: Position,
+        roles: &[TagRole],
+    ) -> Vec<Location>;
 }
 
 /// The source symbols of the workspace, for workspace symbol search.
@@ -274,8 +286,8 @@ pub struct WorkspaceIndex {
     /// The documentation pages of every indexed file, by the name they
     /// document.
     pages_by_name: DashMap<ObjectName, Vec<IndexedPage>>,
-    /// Quoted documentation page titles and links retained for each source file.
-    text_tags_by_file: DashMap<Url, Vec<DocumentationTextTag>>,
+    /// The documentation keys and link keys every indexed file writes.
+    tag_mentions_by_file: DashMap<Url, Vec<TagMention>>,
     /// Direct documentation keys and explicit exemptions, retained with positions
     /// so coverage can be restricted to the package owning each key.
     documentation_keys_by_file: DashMap<Url, Vec<DocumentationKey>>,
@@ -1011,9 +1023,9 @@ impl WorkspaceIndex {
                 .cloned()
                 .collect(),
         );
-        self.text_tags_by_file.insert(
+        self.tag_mentions_by_file.insert(
             uri.clone(),
-            snapshot.package_documentation().text_tags().to_vec(),
+            snapshot.package_documentation().tag_mentions().to_vec(),
         );
         self.hierarchies_by_file
             .insert(uri.clone(), Arc::new(HierarchySnapshot::new(snapshot, uri)));
@@ -1163,46 +1175,31 @@ impl WorkspaceIndex {
         self.package_of_loaded_file.remove(uri);
     }
 
-    /// Locations of an overview title across workspace documentation.
-    /// A qualified `Package :: title` selects that package; an unqualified title
-    /// uses the requesting file's package when it has one. Definitions alone
-    /// serve navigation, while reference queries may include the Key occurrences.
-    pub fn documentation_text_locations(
+    /// Where the indexed documentation writes the tag `key` in one of
+    /// `roles`, as a page of `package` when one is given. A mention naming a
+    /// package, `Macaulay2Doc :: ideal`, is in that package, any other in the
+    /// package its file runs in.
+    pub fn tag_locations_in(
         &self,
-        uri: &Url,
-        position: Position,
-        title: &str,
-        definitions_only: bool,
-        include_declaration: bool,
+        package: Option<&ObjectName>,
+        key: &str,
+        roles: &[TagRole],
     ) -> Vec<Location> {
-        let (package, title) = title
-            .split_once("::")
-            .map(|(package, title)| (Some(ObjectName::new(package.trim())), title.trim()))
-            .unwrap_or_else(|| (self.package_at(uri, position), title));
         let mut locations = Vec::new();
-        for entry in &self.text_tags_by_file {
-            for tag in entry.value() {
-                let (owner, candidate) = tag
-                    .title
-                    .split_once("::")
-                    .map(|(owner, title)| (Some(ObjectName::new(owner.trim())), title.trim()))
-                    .unwrap_or_else(|| {
-                        (
-                            self.package_at(entry.key(), tag.range.start),
-                            tag.title.as_str(),
-                        )
-                    });
-                if candidate == title
-                    && package
-                        .as_ref()
-                        .is_none_or(|package| owner.as_ref() == Some(package))
-                    && if definitions_only {
-                        tag.is_definition
-                    } else {
-                        include_declaration || !tag.is_definition
-                    }
+        for entry in &self.tag_mentions_by_file {
+            for mention in entry.value() {
+                let written = mention.subject.tag();
+                let (owner, candidate) = written.qualified();
+                if candidate == key
+                    && roles.contains(&mention.role)
+                    && package.is_none_or(|package| {
+                        owner
+                            .or_else(|| self.package_at(entry.key(), mention.range.start))
+                            .as_ref()
+                            == Some(package)
+                    })
                 {
-                    locations.push(Location::new(entry.key().clone(), tag.range));
+                    locations.push(Location::new(entry.key().clone(), mention.range));
                 }
             }
         }
@@ -1259,7 +1256,7 @@ impl WorkspaceIndex {
     pub fn remove_file(&self, uri: &Url) {
         self.fragment_exports_by_file.remove(uri);
         self.documentation_keys_by_file.remove(uri);
-        self.text_tags_by_file.remove(uri);
+        self.tag_mentions_by_file.remove(uri);
         self.hierarchies_by_file.remove(uri);
         self.loads_by_file.remove(uri);
         self.file_loads_by_file.remove(uri);
@@ -1664,6 +1661,17 @@ impl WorkspaceDocumentationKnowledge for WorkspaceIndex {
         self.visible_definition(name, WorkspaceViewer::Document(exclude))?
             .code
     }
+    fn tag_locations(
+        &self,
+        tag: &DocumentTag,
+        viewer: &Url,
+        position: Position,
+        roles: &[TagRole],
+    ) -> Vec<Location> {
+        let (qualifier, key) = tag.qualified();
+        let package = qualifier.or_else(|| self.package_at(viewer, position));
+        self.tag_locations_in(package.as_ref(), key, roles)
+    }
 }
 
 impl WorkspaceDocumentationKnowledge for WorkspaceView<'_> {
@@ -1676,6 +1684,19 @@ impl WorkspaceDocumentationKnowledge for WorkspaceView<'_> {
     fn declaration_code(&self, name: &str, exclude: &Url) -> Option<String> {
         let (index, viewer) = self.viewer(exclude);
         index.visible_definition(name, viewer)?.code
+    }
+    fn tag_locations(
+        &self,
+        tag: &DocumentTag,
+        viewer: &Url,
+        position: Position,
+        roles: &[TagRole],
+    ) -> Vec<Location> {
+        match self {
+            Self::Document(index) | Self::PackageSession(index) => {
+                index.tag_locations(tag, viewer, position, roles)
+            }
+        }
     }
 }
 

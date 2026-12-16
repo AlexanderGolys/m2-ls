@@ -89,8 +89,9 @@ pub struct PackageDocumentation {
     /// Strings naming a documentation key by a symbol's name, such as `"f"`
     /// in `TO "f"`: names, but not ones the documentation evaluates.
     key_strings: Vec<DocumentSpan>,
-    /// Quoted page titles used as keys or links, distinct from symbol names.
-    text_tags: Vec<DocumentationTextTag>,
+    /// Every key a page documents and every key a link names, in source
+    /// order.
+    tag_mentions: Vec<TagMention>,
     /// Source spans classified as documentation markup.
     markup: Vec<DocumentationMarkup>,
     /// The source of each documentation tag: a key a page documents or a link
@@ -181,21 +182,47 @@ impl DocumentationItem {
     }
 }
 
-/// A quoted documentation page title at a definition or a link target.
+/// A documentation tag written in source: a key a page documents, or the key
+/// a link or a `SeeAlso` entry names. In
+///
+/// ```m2
+/// doc ///
+/// Node
+///   Key
+///     (area, ZZ)
+///   Description
+///     Text
+///       See @TO "Using areas"@.
+/// ///
+/// ```
+///
+/// `(area, ZZ)` is a [`TagRole::Key`] of the page tagged `area(ZZ)`, and
+/// `"Using areas"` a [`TagRole::Link`] to the page tagged `Using areas`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocumentationTextTag {
-    /// Title as written inside the string literal.
-    pub title: String,
-    /// Source range of the complete quoted title, excluding surrounding markup.
+pub struct TagMention {
+    /// What the tag names.
+    pub subject: DocumentedSubject,
+    /// The source of the tag, the whole key expression or string literal.
     pub range: TextRange,
-    /// Whether this occurrence is a page's Key rather than a reference.
-    pub is_definition: bool,
+    /// Whether the tag is a page's key or a link to the page.
+    pub role: TagRole,
+}
+
+/// What a [`TagMention`] does with the page its tag names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagRole {
+    /// It is a key the page documents.
+    Key,
+    /// It links to the page: a `TO`, `TOH`, or `TO2` link, or a `SeeAlso`
+    /// entry.
+    Link,
 }
 
 /// What a documentation key names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentedSubject {
-    /// A symbol, written as itself, `f`, or as its name, `"f"`.
+    /// A symbol or a page title, written as the symbol itself, `f`, or as a
+    /// string: `"f"`, `"Using Graphs"`.
     Name(ObjectName),
     /// A method, written as the sequence `(f, ZZ, QQ)` of the method
     /// function and the types it is installed on.
@@ -213,9 +240,8 @@ pub enum DocumentedSubject {
         /// Name of the callable option being checked.
         option: ObjectName,
     },
-    /// Anything else, such as an overview page titled by a string with spaces
-    /// (`"Using Graphs"`) or an operator installation (`(symbol +, ZZ, ZZ)`),
-    /// kept as its Macaulay2 source.
+    /// Anything else, such as an operator installation
+    /// (`(symbol +, ZZ, ZZ)`), kept as its Macaulay2 source.
     Expression(String),
 }
 
@@ -434,17 +460,20 @@ impl PackageDocumentation {
             node.examples
                 .dedup_by_key(|fragment| fragment.bytes.clone());
         }
-        for tag in &mut documentation.text_tags {
-            tag.is_definition = documentation
+        for mention in &mut documentation.tag_mentions {
+            if documentation
                 .nodes
                 .iter()
                 .flat_map(|node| &node.keys)
-                .any(|key| key.range == tag.range);
+                .any(|key| key.range == mention.range)
+            {
+                mention.role = TagRole::Key;
+            }
         }
         documentation
-            .text_tags
-            .sort_by_key(|tag| (tag.range.start, tag.range.end));
-        documentation.text_tags.dedup();
+            .tag_mentions
+            .sort_by_key(|mention| (mention.range.start, mention.range.end));
+        documentation.tag_mentions.dedup();
         documentation.example_sessions = documentation
             .nodes
             .iter()
@@ -490,9 +519,10 @@ impl PackageDocumentation {
         &self.referenced_names
     }
 
-    /// Quoted overview titles and their definition or reference locations.
-    pub fn text_tags(&self) -> &[DocumentationTextTag] {
-        &self.text_tags
+    /// Every key a page documents and every key a link names, in source
+    /// order.
+    pub fn tag_mentions(&self) -> &[TagMention] {
+        &self.tag_mentions
     }
 
     /// The item whose declaration or mention the cursor at `position` touches.
@@ -502,11 +532,11 @@ impl PackageDocumentation {
             .find(|item| item.occurrence_at(position).is_some())
     }
 
-    /// The quoted page title under the cursor, including either quote character.
-    pub fn text_tag_at(&self, position: Position) -> Option<&DocumentationTextTag> {
-        self.text_tags
+    /// The tag the cursor at `position` is on, its delimiters included.
+    pub fn tag_mention_at(&self, position: Position) -> Option<&TagMention> {
+        self.tag_mentions
             .iter()
-            .find(|tag| tag.range.start <= position && position < tag.range.end)
+            .find(|mention| mention.range.start <= position && position < mention.range.end)
     }
 
     /// The keyword and code spans of documentation strings.
@@ -797,6 +827,17 @@ impl DocumentTag {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The package the tag names its page in and the tag within it:
+    /// `Macaulay2Doc` and `ideal` for `Macaulay2Doc :: ideal`, no package and
+    /// the whole tag for one naming no package.
+    pub fn qualified(&self) -> (Option<ObjectName>, &str) {
+        self.0
+            .split_once(Macaulay2Conventions::DOCUMENT_TAG_PACKAGE_SEPARATOR)
+            .map_or((None, self.0.as_str()), |(package, tag)| {
+                (Some(ObjectName::new(package.trim())), tag.trim())
+            })
+    }
 }
 
 /// Reads the documentation calls of one file into [`PackageDocumentation`].
@@ -1058,6 +1099,7 @@ impl<S: SourceNavigation + ?Sized> DocumentationCollector<'_, S> {
                 .into_iter()
                 .collect(),
             tags: vec![code.bytes(key)],
+            written_tags: vec![(code.bytes(key), DocumentedSubject::of_expression(code, key))],
         };
         self.record_code_markup(marks);
     }
@@ -1068,12 +1110,18 @@ impl<S: SourceNavigation + ?Sized> DocumentationCollector<'_, S> {
         self.documentation.markup.extend(code.markup);
         self.documentation.tags.extend(code.tags);
         let source = self.source;
+        self.documentation
+            .tag_mentions
+            .extend(
+                code.written_tags
+                    .into_iter()
+                    .map(|(bytes, subject)| TagMention {
+                        subject,
+                        range: source.range_for_bytes(bytes),
+                        role: TagRole::Link,
+                    }),
+            );
         for (bytes, literal) in code.key_string_candidates {
-            self.documentation.text_tags.push(DocumentationTextTag {
-                title: source.text()[bytes.clone()].to_string(),
-                range: source.range_for_bytes(literal.clone()),
-                is_definition: false,
-            });
             if !self.names_symbol(&source.text()[bytes.clone()]) {
                 // A string naming no symbol names a page by its title, and is
                 // read as a link's text.
@@ -1241,8 +1289,12 @@ struct CodeMarkup {
     /// The document bytes of the content of each string in a key position:
     /// the key itself, or the key a `TO`, `TOH`, or `TO2` link links to.
     key_string_candidates: Vec<(ByteRange, ByteRange)>,
-    /// The document bytes of the documentation tags the code writes.
+    /// The document bytes of the documentation tags the code writes, with
+    /// the text a `TO2` link shows for its tag.
     tags: Vec<ByteRange>,
+    /// The document bytes of each key or link key the code writes, with what
+    /// it names.
+    written_tags: Vec<(ByteRange, DocumentedSubject)>,
 }
 
 impl CodeMarkup {
@@ -1277,9 +1329,19 @@ impl CodeMarkup {
             .iter()
             .map(|key| code.bytes(*key))
             .collect::<Vec<_>>();
+        let written_tags = link_keys
+            .iter()
+            .map(|key| {
+                (
+                    code.bytes(*key),
+                    DocumentedSubject::of_expression(code, key),
+                )
+            })
+            .collect();
         // The text of `TO2` is the text of a link to its tag, so it is part of it.
         let mut marks = Self {
             tags: link_key_bytes.iter().chain(&link_texts).cloned().collect(),
+            written_tags,
             markup: link_texts
                 .into_iter()
                 .map(|bytes| DocumentationMarkup {

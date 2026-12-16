@@ -24,11 +24,13 @@ Globals
 
 Documentation
 : `[[name]]` links in [documentation comments](../beyond/documentation-comments.md)
-  are references too. Quoted documentation page titles are also indexed:
-  `TO`, `TOH`, `TO2`, `SeeAlso`, and `Subnodes` targets refer to matching `Key`
-  entries across workspace files, in both SimpleDoc and hypertext documentation.
-  Link display labels and ordinary prose strings are excluded. The include
-  declaration flag controls whether `Key` entries are listed. Code on a page
+  are references too. [Documentation tags](go-to.md#documentation-tags) are
+  indexed as well: on a key or a link — a page title, a method `(area, ZZ)`,
+  an optional argument `[area, Scale]` — references list every `TO`, `TOH`,
+  `TO2`, `SeeAlso`, and `Subnodes` entry naming the same page across
+  workspace files, in both SimpleDoc and hypertext documentation. Link display
+  labels and ordinary prose strings are excluded. The include declaration flag
+  controls whether `Key` entries are listed. Code on a page
   counts too: its `Usage` lines, and the `Example` code and TEST blocks that
   run in a session loading the package, when the package exports the name.
   This holds for documentation in a separate file the package loads, such as
