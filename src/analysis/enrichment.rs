@@ -371,7 +371,11 @@ impl Analysis {
         self.enrich_binding_state(binding_state.binding, binding_state.state, enrichment);
     }
 
-    /// Type parent explicitly provided by the source declaration.
+    /// Type parent explicitly provided by the source declaration: a ring's
+    /// parent from its construction, or the `of` clause of `new T of P`.
+    /// Without an `of` clause the parent is not the class `T`: the builtin
+    /// `new` leaves it `Nothing`, and a `new T from` method may pick any, as
+    /// `Rod = new Enum from {...}` building `new Enum of EnumValue` does.
     fn declared_type_parent(
         &self,
         value: &Expr,
@@ -386,21 +390,17 @@ impl Analysis {
         let Expr::New(new) = value else {
             return None;
         };
-        let type_name = type_name.filter(|type_name| {
-            TypeChecker::new(self, knowledge).is_subtype(
+        let checker = TypeChecker::new(self, knowledge);
+        type_name.filter(|type_name| {
+            checker.is_subtype(
                 type_name,
                 &CoreType::Type.object_name(),
                 position,
                 knowledge,
             )
         })?;
-        let parent = new
-            .of_clause
-            .as_ref()
-            .and_then(|parent| parent.clause_value().symbol_name())
-            .map(ObjectName::new)
-            .unwrap_or_else(|| type_name.clone());
-        TypeChecker::new(self, knowledge).resolve_type_id_at(&parent, position, knowledge)
+        let parent = ObjectName::new(new.of_clause.as_ref()?.clause_value().symbol_name()?);
+        checker.resolve_type_id_at(&parent, position, knowledge)
     }
 
     /// Callable identity attached to a source value, recognizing aliases and function declarations.

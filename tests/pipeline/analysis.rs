@@ -1022,7 +1022,7 @@ async fn output_references_preserve_the_referenced_cells_package_environment() {
 
 #[tokio::test]
 async fn source_type_descendants_are_classified_through_the_typechecker() {
-    let source = "TT = new Type\nTTT = new TT\nTTT\n";
+    let source = "TT = new Type of Type\nTTT = new TT of HashTable\nTTT\n";
     let mut session = DocumentSession::open(source).await;
     let tokens = semantic_tokens(&mut session).await;
     let type_token = session.semantic_token_type("type");
@@ -2997,9 +2997,9 @@ async fn declarations_use_binding_identity_then_fall_back_to_the_first_unbound_r
 #[tokio::test]
 async fn type_definitions_and_method_implementations_use_analysis_facts() {
     let source = concat!(
-        "Token = new Type\n",
-        "value = new Token\n",
-        "value\n",
+        "Token = new Type of HashTable\n",
+        "token = new Token\n",
+        "token\n",
         "p = method()\n",
         "p(Token) := x -> x\n",
         "p(ZZ) := x -> x\n",
@@ -3008,7 +3008,7 @@ async fn type_definitions_and_method_implementations_use_analysis_facts() {
     let mut session = DocumentSession::open(source).await;
 
     let type_definition = session
-        .request_at("textDocument/typeDefinition", "value", 1)
+        .request_at("textDocument/typeDefinition", "token", 1)
         .await;
     assert_eq!(
         type_definition["range"]["start"],
