@@ -1,28 +1,50 @@
-//! Indentation by bracket balance, as Emacs `M2-mode` computes it and as
-//! the Core library is written:
+//! Indentation by bracket balance and continued statements, as the Core
+//! library is written:
 //!
 //! ```text
-//! indent(L) = max(0, indent(P) + W × Δ(P))
+//! body(L)   = max(0, body(P) + W × Δ(P))
+//! indent(L) = body(L) + W × hangs(L)
 //! ```
 //!
 //! where `P` is the nearest line before `L` that is neither blank nor starts
 //! inside a string or block comment, `W` the indent width, and `Δ(P)` the
 //! brackets opened minus those closed from the start of `P` to the start of
 //! `L`, counted on syntax tokens only. So a closer keeps the body's indent and
-//! the line after it drops, a line opening two groups indents the next one
-//! twice, and a line ending in an operator does not indent at all:
+//! the line after it drops, and a line opening two groups indents the next one
+//! twice.
+//!
+//! A line *continues* when its first token lies inside a statement or list
+//! element that started on an earlier line, within the same brackets, and is
+//! not a clause keyword (`then`, `else`, `do`, …), which lines up with its
+//! construct. `hangs(L)` counts the continuing lines among `L` and the lines
+//! that opened the brackets around it, each line once, so a continued body
+//! hangs one width, a bracket opened on it nests from there, and the next
+//! statement drops back:
 //!
 //! ```m2
 //! f = (a,b) -> (
-//!      if a then (
-//!           b)
+//!      if a then
+//!           g(a,
+//!                b)
 //!      else a)
+//! h = x ->
+//!      f(x, x)
 //! ```
 //!
 //! With `indent.closers = "opener"`, a line starting with closers is moved
-//! back one width per closer, to the indent of the line that opened them.
+//! back to the indent of the line that opened the outermost of them.
 
+use std::cmp::Reverse;
+use std::iter::Peekable;
 use std::ops::Range;
+use std::vec;
+
+use m2_syn::nodes::{
+    DoClause, Elements, ElseClause, ExceptClause, Expr, ExprAssign, ExprParen, FromClause,
+    InClause, ListClause, OfClause, ThenClause, ToClause, WhenClause,
+};
+use m2_syn::visit::{self, Visit};
+use m2_syn::Spanned;
 
 use super::layout::LayoutSource;
 use super::{Bracket, FormatEdit, TextLine, Whitespace};
@@ -107,6 +129,205 @@ impl BracketBalance {
     }
 }
 
+/// The spans holding each of an ascending sequence of bytes, found in one
+/// sweep over spans that nest or are disjoint, each carrying a `T`.
+#[derive(Debug)]
+struct Enclosing<T> {
+    /// The spans not reached yet, by start, outer before inner.
+    pending: Peekable<vec::IntoIter<(Range<usize>, T)>>,
+    /// The spans holding the last byte asked for, outermost first.
+    open: Vec<(Range<usize>, T)>,
+}
+
+impl<T> Enclosing<T> {
+    /// A sweep over `spans`, in any order.
+    fn new(mut spans: Vec<(Range<usize>, T)>) -> Self {
+        spans.sort_by_key(|(span, _)| (span.start, Reverse(span.end)));
+        Self {
+            pending: spans.into_iter().peekable(),
+            open: Vec::new(),
+        }
+    }
+
+    /// The spans holding `byte`, outermost first; `byte` never decreases
+    /// from one call to the next.
+    fn at(&mut self, byte: usize) -> &[(Range<usize>, T)] {
+        while let Some(entered) = self.pending.next_if(|(span, _)| span.start <= byte) {
+            self.leave_before(entered.0.start);
+            self.open.push(entered);
+        }
+        self.leave_before(byte);
+        &self.open
+    }
+
+    /// Drop the open spans ending at or before `byte`.
+    fn leave_before(&mut self, byte: usize) {
+        while self.open.last().is_some_and(|(span, _)| span.end <= byte) {
+            self.open.pop();
+        }
+    }
+}
+
+/// What a line can continue, in layout bytes: every expression standing
+/// alone as a statement or a list element, and the tokens that line up with
+/// their construct instead of continuing it, namely clause keywords, the
+/// branch of an `else`, and an assignment chained as another one's value. In
+///
+/// ```m2
+/// x = if a then
+///      {b, c}
+/// else d
+/// ```
+///
+/// the statements are the whole cell and the elements `b` and `c`, so the
+/// second line continues the first, while the third starts with `else` and
+/// lines up with the `if`.
+#[derive(Debug)]
+struct Statements<'a> {
+    /// Where the syntax now is.
+    layout: &'a LayoutSource,
+    /// The statements' and elements' bytes.
+    units: Vec<(Range<usize>, ())>,
+    /// The first byte of each token lining up with its construct, ascending.
+    aligned: Vec<usize>,
+}
+
+impl<'a> Statements<'a> {
+    /// Every statement and aligned token of `syntax`, where `layout` has them.
+    fn new(syntax: &SyntaxSnapshot, layout: &'a LayoutSource) -> Self {
+        let mut statements = Self {
+            layout,
+            units: Vec::new(),
+            aligned: Vec::new(),
+        };
+        syntax.visit(&mut statements);
+        statements.aligned.sort_unstable();
+        statements
+    }
+
+    /// Note `node` as a statement or element.
+    fn unit(&mut self, node: &impl Spanned) {
+        self.units
+            .extend(self.layout.syntax_range(node).map(|bytes| (bytes, ())));
+    }
+
+    /// Note `node` as lining up with its construct.
+    fn align(&mut self, node: &impl Spanned) {
+        self.aligned
+            .extend(self.layout.syntax_range(node).map(|bytes| bytes.start));
+    }
+}
+
+/// Visits of clauses that align their keyword, as `visit_then_clause(ThenClause).then_token`.
+macro_rules! aligned_clauses {
+    ($($visit:ident($node:ty).$keyword:ident),* $(,)?) => {$(
+        fn $visit(&mut self, node: &'ast $node) {
+            self.align(&node.$keyword);
+            visit::$visit(self, node);
+        }
+    )*};
+}
+
+impl<'ast> Visit<'ast> for Statements<'_> {
+    fn visit_elements(&mut self, node: &'ast Elements) {
+        match node {
+            Elements::Single(statement) => self.unit(statement.as_ref()),
+            Elements::Pack(pack) => pack.elems.iter().for_each(|element| self.unit(element)),
+        }
+        visit::visit_elements(self, node);
+    }
+
+    fn visit_expr_paren(&mut self, node: &'ast ExprParen) {
+        if let Some(statement) = &node.expr {
+            self.unit(statement.as_ref());
+        }
+        visit::visit_expr_paren(self, node);
+    }
+
+    fn visit_else_clause(&mut self, node: &'ast ElseClause) {
+        self.align(&node.else_token);
+        self.align(node.expr.as_ref());
+        visit::visit_else_clause(self, node);
+    }
+
+    fn visit_expr_assign(&mut self, node: &'ast ExprAssign) {
+        if let Expr::Assign(chained) = node.right.as_ref() {
+            self.align(chained);
+        }
+        visit::visit_expr_assign(self, node);
+    }
+
+    aligned_clauses!(
+        visit_then_clause(ThenClause).then_token,
+        visit_do_clause(DoClause).do_token,
+        visit_list_clause(ListClause).list_token,
+        visit_except_clause(ExceptClause).except_token,
+        visit_when_clause(WhenClause).when_token,
+        visit_of_clause(OfClause).of_token,
+        visit_in_clause(InClause).in_token,
+        visit_from_clause(FromClause).from_token,
+        visit_to_clause(ToClause).to_token,
+    );
+}
+
+/// The continuing lines of a layout, decided line by line in order.
+#[derive(Debug)]
+struct Continuations<'a> {
+    /// The layout's lines.
+    lines: &'a [TextLine],
+    /// The statements and elements around the line in question.
+    units: Enclosing<()>,
+    /// The interiors of the brackets around it, from just after the opener
+    /// through the closer, each with the row of its opener.
+    brackets: Enclosing<usize>,
+    /// The first byte of each token lining up with its construct, ascending.
+    aligned: Vec<usize>,
+    /// Whether each row decided so far continues a statement.
+    continues: Vec<bool>,
+}
+
+impl<'a> Continuations<'a> {
+    /// The sweep over `layout`, split as `lines`.
+    fn new(syntax: &SyntaxSnapshot, layout: &LayoutSource, lines: &'a [TextLine]) -> Self {
+        let statements = Statements::new(syntax, layout);
+        let brackets = Bracket::all(syntax, layout).into_iter().map(|bracket| {
+            let interior_end = bracket.close.map_or(usize::MAX, |close| close.end);
+            let opener = TextLine::row_of(lines, bracket.open.start);
+            (bracket.open.end..interior_end, opener)
+        });
+        Self {
+            lines,
+            units: Enclosing::new(statements.units),
+            brackets: Enclosing::new(brackets.collect()),
+            aligned: statements.aligned,
+            continues: vec![false; lines.len()],
+        }
+    }
+
+    /// `hangs(L)` of the module documentation for line `row`, given the
+    /// first token at or after its start that is not in a comment, and how
+    /// many of the brackets around it close without carrying their opener's
+    /// hang. Rows come in ascending order.
+    fn hangs(&mut self, row: usize, token: usize, uncarried: usize) -> usize {
+        let around = self.brackets.at(self.lines[row].start_byte);
+        let unit = self.units.at(token).last().map(|(unit, ())| unit.start);
+        self.continues[row] = unit.is_some_and(|unit| {
+            let unit_row = TextLine::row_of(self.lines, unit);
+            unit_row < row
+                && around
+                    .last()
+                    .is_none_or(|(interior, opener)| interior.start <= unit && *opener < unit_row)
+        }) && self.aligned.binary_search(&token).is_err();
+        let mut previous = None;
+        around[..around.len() - uncarried]
+            .iter()
+            .map(|(_, opener)| *opener)
+            .chain([row])
+            .filter(|row| previous.replace(*row) != Some(*row) && self.continues[*row])
+            .count()
+    }
+}
+
 impl ColumnIndent {
     /// The indentation of `layout` with `width` columns per bracket.
     pub(super) fn compute(
@@ -134,20 +355,35 @@ impl ColumnIndent {
                 }
             })
             .collect::<Vec<_>>();
+        let code_rows = balance.code_rows(layout, &lines).collect::<Vec<_>>();
+        let mut next_token = text.len();
+        let mut tokens = vec![next_token; lines.len()];
+        for &(row, _) in code_rows.iter().rev() {
+            let start = lines[row].content_start(text);
+            if !layout.starts_line_comment(start) {
+                next_token = start;
+            }
+            tokens[row] = next_token;
+        }
+        let mut continuations = Continuations::new(syntax, layout, &lines);
         let width = width as isize;
         let mut body = 0isize;
-        for (row, delta) in balance.code_rows(layout, &lines) {
+        for (row, delta) in code_rows {
             let line = lines[row];
+            let (uncarried, dedent) = match closers {
+                CloserIndent::Body => (0, 0),
+                CloserIndent::Opener => {
+                    (leading_closers[row].saturating_sub(1), leading_closers[row])
+                }
+            };
+            let hang = width * continuations.hangs(row, tokens[row], uncarried) as isize;
             if layout.is_protected_within(line.start_byte..line.content_start(text)) {
-                body = written(line) as isize;
+                body = written(line) as isize - hang;
                 continue;
             }
             body = (body + width * delta).max(0);
-            let dedent = match closers {
-                CloserIndent::Body => 0,
-                CloserIndent::Opener => width * leading_closers[row] as isize,
-            };
-            indents[row] = LineIndent::Column((body - dedent).max(0) as usize);
+            indents[row] =
+                LineIndent::Column((body + hang - width * dedent as isize).max(0) as usize);
         }
         Self {
             lines: indents,

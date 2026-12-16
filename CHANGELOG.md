@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The formatter hangs a statement continued on the next line one width, as
+  the body after a line-ending `->` or the branch after `then`, and the
+  next statement drops back. Brackets opened on a hanging line nest from
+  it; clause keywords, an `else` ladder and chained assignments stay lined
+  up with their construct. Before, only brackets indented.
+
 - Hover shows everything known about the hovered object: tags saying what
   it is (`protected · ring · type`, `method function · global`), then one
   line per known fact — class or the range of classes it may have, the

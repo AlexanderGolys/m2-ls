@@ -47,17 +47,36 @@ f = (a,b) -> (
      else a)
 ```
 
-That one rule gives the layout of Core:
+That rule gives the layout of Core:
 
 - A line starting with `)` or `}` keeps the indentation of the body it
   closes; the line after it moves back. `indent.closers = "opener"` moves the
   closer back instead, to the line that opened it.
 - A line that opens two brackets, as `scan(L, x -> (`, indents the next one
   twice.
-- `then`, `else`, `or` and a line after `:=` or a trailing operator get no
-  extra indentation: an `else` lands under its `if`.
 - Lines inside a multi-line string or block comment are left exactly as they
   are.
+
+A statement that runs on past the end of its line hangs one width further
+on the lines that continue it, and the next statement drops back:
+
+```m2
+generatorsHeld(BasicList, List) := BasicList => (parts,names) ->
+     apply(parts, part -> generatorsHeld(part, names))
+rod Symbol := name -> (
+     if value name === name then
+          atom toString name
+     else classed toString name)
+```
+
+- A bracket opened on a hanging line indents from that line.
+- A statement starting on the same line as its bracket, as
+  `scan(L, x ->`, does not hang: the bracket already indents it.
+- `then`, `else`, `do` and the other clause keywords line up with their
+  construct, and so does what follows a line-ending `else`, keeping an
+  `if … else` ladder flat. A chain of assignments, `A :=` then `B := f`
+  on the next line, stays a flush table.
+- A comment line hangs as the code after it does.
 
 A bracket indents by `indent.width` columns, 5 by default, as Emacs `M2-mode`
 long did. The indentation is written as Emacs writes it: a tab for every

@@ -1150,9 +1150,9 @@ matchingMacroClose = (src, bodyStart, outerName) -> (
         .expect("the unindented lambda body should produce a whole-document edit");
     assert!(
         formatted.contains(
-            "(m,block) ->\nresultSource (transformOf m)(tokenStream parseMacroTree block)"
+            "(m,block) ->\n     resultSource (transformOf m)(tokenStream parseMacroTree block)"
         ),
-        "a line ending in an operator does not indent the next: {formatted}"
+        "a statement continued on the next line hangs one width: {formatted}"
     );
     assert!(
         formatted.contains("     while k < #src do (\n\t  k = k + 1;\n\t  )"),
@@ -1294,9 +1294,9 @@ async fn formatting_preserves_collection_and_assignment_control_flow_layout() {
             "i = 0;\n",
             "j = 0;\n",
             "x =\n",
-            "if x === null then (\n",
-            "    2\n",
-            ") else 3.1\n",
+            "    if x === null then (\n",
+            "        2\n",
+            "    ) else 3.1\n",
             "f = x -> (\n",
             "    x + 1\n",
             ")\n",

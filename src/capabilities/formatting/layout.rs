@@ -10,6 +10,7 @@ use crate::source::{DocumentSource, SourceNavigation};
 use super::FormatEdit;
 
 /// Mutable whitespace coordinates mapped back to one immutable parse snapshot.
+#[derive(Debug)]
 pub(super) struct LayoutSource {
     /// Source data supplying text and coordinate conversions.
     source: DocumentSource,
