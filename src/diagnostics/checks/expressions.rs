@@ -2305,6 +2305,12 @@ mod tests {
                 true,
             ),
             (format!("{user_type}if instance(t, List) then 1\n"), false),
+            (
+                "Foo = new Type of HashTable\nexpression Foo := ZZ => x -> 3\n\
+                 e = expression new Foo\nif instance(e, Expression) then 1\n"
+                    .to_string(),
+                false,
+            ),
         ] {
             assert_eq!(decided(&text), [value], "{text:?}");
         }
@@ -2330,12 +2336,6 @@ mod tests {
             (
                 "instance = (a, b) -> false\nif instance(3, ZZ) then 1\n".to_string(),
                 "a redefined `instance`",
-            ),
-            (
-                "Foo = new Type of HashTable\nexpression Foo := ZZ => x -> 3\n\
-                 e = expression new Foo\nif instance(e, Expression) then 1\n"
-                    .to_string(),
-                "an installation declaring another codomain",
             ),
             (
                 "g = method()\ng ZZ := g String := x -> if instance(x, ZZ) then 1\n".to_string(),

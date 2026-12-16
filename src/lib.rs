@@ -1704,7 +1704,8 @@ impl LanguageServer for Backend {
         // Re-index from disk so the workspace index reflects the saved file
         // rather than the last in-editor edit.
         self.reindex_from_disk(&uri);
-        self.relink_and_publish(std::slice::from_ref(&uri), Vec::new()).await;
+        self.relink_and_publish(std::slice::from_ref(&uri), Vec::new())
+            .await;
         // A closed init file is a workspace file again.
         if let Some(init_file) = self
             .init_files

@@ -446,8 +446,18 @@ impl Analysis {
                 return binding.state.object_id;
             }
         }
-
         let indexed_id = knowledge.resolve_object(&ObjectName::new(symbol.text()))?;
+        self.indexed_callable_object(indexed_id, knowledge)
+    }
+
+    /// Callable identity of the catalog callable `indexed_id`, registered
+    /// once per catalog object: every name for `value` and every method the
+    /// program installs on it, as `value EnumValue := …`, share it.
+    pub fn indexed_callable_object(
+        &mut self,
+        indexed_id: ObjectId,
+        knowledge: &(impl TypeKnowledge + ?Sized),
+    ) -> Option<CallableObjectId> {
         if let Some(object_id) = self
             .registry
             .indexed_callable_objects

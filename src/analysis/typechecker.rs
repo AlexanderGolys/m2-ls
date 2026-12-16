@@ -317,23 +317,25 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         left | right
     }
 
-    /// Whether `name` resolves to a function tracked in the local registry — a
-    /// lambda binding or a local method declaration. Such a head is known to be a
-    /// function without consulting external type facts.
-    pub fn local_function_at(
+    /// The function a call of `name` reaches, with the methods the document
+    /// installs on it: a lambda or method declared in the source, or, where
+    /// no source binding is visible, the library callable the document
+    /// aliases or installs on, as `value EnumValue := …` makes `value`.
+    pub fn called_function_at(
         &self,
         name: &str,
         scope_idx: usize,
         position: Position,
         knowledge: &(impl TypeKnowledge + ?Sized),
     ) -> Option<&FunctionInfo> {
-        let binding = self.get_binding_from_scope(name, scope_idx, position)?;
-        if binding.scope_idx == 0
-            && knowledge.shadows_source(&binding.name, binding.state.span.start)
-        {
-            return None;
+        match self.visible_source_binding_from_scope(name, scope_idx, position, knowledge) {
+            Some(binding) => self.function_for_binding(binding),
+            None => {
+                let indexed_id = knowledge.resolve_object(&ObjectName::new(name))?;
+                let object_id = self.registry.indexed_callable_objects.get(&indexed_id)?;
+                self.registry.callable_objects.get(object_id.0)
+            }
         }
-        self.function_for_binding(binding)
     }
 
     /// Dispatch `callable` on `args` through the M2 type table. A matched but
@@ -549,7 +551,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         let name = call.left.symbol_name()?;
         let position = source.position_for_syntax(call)?;
         let scope = self.find_scope_at(position).unwrap_or(0);
-        let function = self.local_function_at(name, scope, position, knowledge);
+        let function = self.called_function_at(name, scope, position, knowledge);
         let indexed_name = ObjectName::new(name);
         let record = if let Some(function) = function {
             if !function.is_method_function() {
@@ -641,7 +643,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         let position = source.position_for_syntax(call)?;
         let scope = self.find_scope_at(position).unwrap_or(0);
         let function =
-            self.local_function_at(call.left.symbol_name()?, scope, position, knowledge)?;
+            self.called_function_at(call.left.symbol_name()?, scope, position, knowledge)?;
         let type_class =
             self.resolve_type_at(&CoreType::Type.object_name(), position, knowledge)?;
         self.call_facts(call, source, scope, knowledge)
@@ -767,7 +769,7 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         knowledge: &(impl TypeKnowledge + ?Sized),
     ) -> Option<Vec<CallableOption>> {
         let callable =
-            if let Some(function) = self.local_function_at(name, scope, position, knowledge) {
+            if let Some(function) = self.called_function_at(name, scope, position, knowledge) {
                 if let Some(options) = &function.declared_options {
                     return Some(options.clone());
                 }
@@ -935,13 +937,20 @@ impl<Knowledge: PositionedTypeKnowledge + ?Sized> TypeChecker<'_, '_, Knowledge>
         position: Position,
         knowledge: &(impl TypeKnowledge + ?Sized),
     ) -> bool {
-        if let Some(function) = self.local_function_at(name, scope_idx, position, knowledge) {
-            return function.dispatch == Some(Dispatch::Variadic)
-                || function.runtime_class == Some(CoreType::MethodFunctionSingle);
-        }
-
+        let function = self.called_function_at(name, scope_idx, position, knowledge);
+        let callable = match function {
+            Some(FunctionInfo {
+                indexed_callable: Some(callable),
+                ..
+            }) => callable.clone(),
+            Some(function) => {
+                return function.dispatch == Some(Dispatch::Variadic)
+                    || function.runtime_class == Some(CoreType::MethodFunctionSingle);
+            }
+            None => ObjectName::new(name),
+        };
         knowledge
-            .get_record(&ObjectName::new(name))
+            .get_record(&callable)
             .and_then(|record| record.callable())
             .is_some_and(|callable| callable.receives_sequence)
     }

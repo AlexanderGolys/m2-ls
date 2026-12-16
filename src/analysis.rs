@@ -1242,28 +1242,6 @@ impl Analysis {
             .rev()
     }
 
-    /// The codomains the program's own installations on the library method
-    /// `name` declare for `arity` arguments. A library method returns its
-    /// documented typical value unless an installation says otherwise for
-    /// its own domain, as `expression Foo := ZZ => x -> 3` does.
-    pub fn overriding_codomains<'a>(
-        &'a self,
-        name: &'a str,
-        arity: usize,
-    ) -> impl Iterator<Item = &'a ObjectName> + 'a {
-        self.registry
-            .installations
-            .iter()
-            .filter(move |installation| {
-                matches!(&installation.method.head, MethodHead::Function(head) if head.name() == name)
-                    && installation.expected_argument_arity == arity
-                    && installation
-                        .codomain_origin
-                        .is_some_and(|origin| origin != CodomainOrigin::TypicalValue)
-            })
-            .filter_map(|installation| installation.method.codomain.as_ref())
-    }
-
     /// Whether code at `position` runs at call time of a function, so after
     /// any later line of the file may have run: `f 3` in `h = () -> f 3`
     /// reaches the methods of `f` installed below it.
@@ -1941,23 +1919,11 @@ impl Analysis {
                 let Some(object_id) = self
                     .get_binding_at(name.name(), installation.span.start)
                     .and_then(|binding| binding.state.object_id)
+                    .or_else(|| {
+                        let indexed_id = knowledge.resolve_object(name)?;
+                        self.indexed_callable_object(indexed_id, knowledge)
+                    })
                 else {
-                    // A library method function: the installation inherits its
-                    // recorded `TypicalValue`.
-                    if installation.method.codomain.is_none() {
-                        installation.method.codomain = knowledge
-                            .resolve_object(name)
-                            .and_then(|indexed_id| knowledge.object(&indexed_id))
-                            .and_then(|record| record.callable())
-                            .and_then(|callable| callable.typical_value.as_ref())
-                            .and_then(|type_id| knowledge.type_name(type_id))
-                            .cloned();
-                        installation.codomain_origin = installation
-                            .method
-                            .codomain
-                            .as_ref()
-                            .map(|_| CodomainOrigin::TypicalValue);
-                    }
                     return MethodInstallationEffect::Effective;
                 };
                 let Some(function) = self.registry.callable_objects.get_mut(object_id.0) else {
