@@ -360,6 +360,23 @@ PREFER_IMPORT_FROM {
         severity: HINT,
     }
 
+    /// An `export` or `exportMutable` of a single letter, the kind of name
+    /// sessions give their ring variables and locals. Macaulay2 refuses to
+    /// export a single letter by its own name; a synonym such as
+    /// `"t" => "temperature"` passes, yet takes the letter from the sessions
+    /// all the same.
+    ///
+    /// ```m2
+    /// newPackage "P"
+    /// exportMutable {"t" => "temperature"}
+    /// temperature = 0
+    /// ```
+SINGLE_LETTER_EXPORT {
+        code: "S37",
+        name: "single-letter-export",
+        severity: WARNING,
+    }
+
     /// A local integer counter immediately followed by a `while` loop that
     /// advances it by one. A `for` loop expresses the iteration directly.
     /// The index must be unused outside the loop, with no other writes,
@@ -709,6 +726,39 @@ ABANDONED_OPERATION {
 LOOP_NEVER_REPEATS {
         code: "E36",
         name: "loop-never-repeats",
+        severity: WARNING,
+    }
+
+    /// An `export` or `exportMutable` of a name a preloaded package already
+    /// exports. The export makes a new symbol of the package, which replaces
+    /// the preloaded one in every session loading the package: there `ideal`
+    /// below is `5`, no longer Core's function. Methods for a preloaded
+    /// function are installed on it without exporting its name.
+    ///
+    /// ```m2
+    /// newPackage "P"
+    /// export {"ideal"}
+    /// ideal = 5
+    /// ```
+EXPORT_SHADOWS_PRELUDE {
+        code: "E37",
+        name: "export-shadows-prelude",
+        severity: ERROR,
+    }
+
+    /// An `export` or `exportMutable` of a name a popular package, such as
+    /// `Graphs`, already exports; a session loading both packages reaches only
+    /// the symbol of the package it loaded last. Forwarding the other
+    /// package's symbol is `exportFrom`'s work.
+    ///
+    /// ```m2
+    /// newPackage "P"
+    /// export {"graph"}
+    /// graph = 5
+    /// ```
+EXPORT_SHADOWS_PACKAGE {
+        code: "E38",
+        name: "export-shadows-package",
         severity: WARNING,
     }
 

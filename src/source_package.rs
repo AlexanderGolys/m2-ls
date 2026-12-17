@@ -343,6 +343,14 @@ impl SourcePackages {
     }
 }
 
+impl PackageExport {
+    /// Whether the export is a synonym, `"S" => "f"`, rather than a symbol
+    /// exported by its own name.
+    pub fn is_synonym(&self) -> bool {
+        self.name_literal != self.definition_literal
+    }
+}
+
 impl PackageDeclaration {
     /// Whether `position` lies in the section.
     pub fn contains(&self, position: Position) -> bool {

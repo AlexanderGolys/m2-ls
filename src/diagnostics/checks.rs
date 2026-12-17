@@ -1,6 +1,7 @@
 //! The occasions on which diagnostics are spawned from a completed analysis:
-//! each typed expression, each method installation, and the whole document;
-//! and, once the document is published, its location on disk.
+//! each typed expression, each method installation, the whole document, and
+//! the exports and documentation of the packages it declares; and, once the
+//! document is published, its location on disk.
 //!
 //! Each occasion has a module whose `spawn` runs that occasion's checks. A
 //! check inspects what its occasion provides and spawns the diagnostics it
@@ -9,6 +10,7 @@
 mod counted_loop;
 mod document;
 mod documentation;
+mod exports;
 mod expressions;
 mod installation;
 mod location;
@@ -54,10 +56,11 @@ struct DocumentContext<'context> {
     source: &'context DocumentSource,
 }
 
-/// What the documentation occasion provides: the package documentation the
-/// document writes, the packages it declares, the syntax and source it is
-/// written in, and the knowledge of the packages the document loads.
-struct DocumentationContext<'context> {
+/// What the package occasions provide, on which the packages the document
+/// declares are checked, their exports and their documentation: those
+/// packages, the documentation the document writes, the syntax and source it
+/// is written in, and the knowledge of the packages the catalog holds.
+struct PackageContext<'context> {
     /// Documentation extracted from the current document or selected object.
     documentation: &'context PackageDocumentation,
     /// Package declarations and imports visible to this operation.
@@ -242,13 +245,14 @@ fn spawn_all(
         return sink.diagnostics;
     }
     document::spawn(&context, &mut sink);
-    let context = DocumentationContext {
+    let context = PackageContext {
         documentation,
         packages,
         syntax,
         source,
         knowledge,
     };
+    exports::ExportedNames::spawn(&context, &mut sink);
     documentation::spawn(&context, &mut sink);
     sink.diagnostics
 }

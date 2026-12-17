@@ -19,7 +19,7 @@ use strum::IntoEnumIterator;
 
 use tower_lsp::lsp_types::Position;
 
-use super::{DiagnosticSink, DocumentationContext};
+use super::{DiagnosticSink, PackageContext};
 use crate::diagnostics::{catalog, Finding};
 use crate::file_load::FileLoad;
 use crate::macaulay2::Macaulay2Conventions;
@@ -39,7 +39,7 @@ use crate::syntax::BindingReferences;
 const SIMPLE_DOC_PACKAGE: &str = Macaulay2Conventions::DOCUMENTATION_PACKAGES[1];
 
 /// Spawns every diagnostic about the document's package documentation.
-pub(super) fn spawn(context: &DocumentationContext, sink: &mut DiagnosticSink) {
+pub(super) fn spawn(context: &PackageContext, sink: &mut DiagnosticSink) {
     for fault in context.documentation.faults() {
         fault_finding(fault, sink);
     }
@@ -169,7 +169,7 @@ fn fault_finding(fault: &DocumentationFault, sink: &mut DiagnosticSink) {
 
 /// Report every key documented after it was documented or marked
 /// `undocumented` already: Macaulay2 keeps one page per tag.
-fn duplicate_documentation(context: &DocumentationContext, sink: &mut DiagnosticSink) {
+fn duplicate_documentation(context: &PackageContext, sink: &mut DiagnosticSink) {
     let documentation = context.documentation;
     let mut keys = documentation
         .nodes()
@@ -202,7 +202,7 @@ fn duplicate_documentation(context: &DocumentationContext, sink: &mut Diagnostic
 }
 
 /// Report pages outside every package section of a file declaring packages.
-fn documentation_outside_package(context: &DocumentationContext, sink: &mut DiagnosticSink) {
+fn documentation_outside_package(context: &PackageContext, sink: &mut DiagnosticSink) {
     let declarations = context.packages.declarations();
     if declarations.is_empty() {
         return;
@@ -228,7 +228,7 @@ fn documentation_outside_package(context: &DocumentationContext, sink: &mut Diag
 
 /// Report `doc` called in a package section before SimpleDoc is loaded there,
 /// by `beginDocumentation()` or by importing it.
-fn documentation_before_begin(context: &DocumentationContext, sink: &mut DiagnosticSink) {
+fn documentation_before_begin(context: &PackageContext, sink: &mut DiagnosticSink) {
     let simple_doc_loads = collect_imported_packages_in_tree(context.syntax, context.source)
         .into_iter()
         .filter(|import| import.package.name() == SIMPLE_DOC_PACKAGE)
@@ -272,7 +272,7 @@ struct PackageFile<'context> {
 
 impl<'context> PackageFile<'context> {
     /// Builds the documentation-check context from the analyzed document and its loaded packages.
-    fn read(context: &DocumentationContext<'context>) -> Self {
+    fn read(context: &PackageContext<'context>) -> Self {
         let loads = FileLoad::collect(context.syntax, context.source)
             .into_iter()
             .map(|load| load.call)
@@ -326,7 +326,7 @@ impl<'context> PackageFile<'context> {
 /// the documentation would create the name as a new symbol, which `endPackage`
 /// rejects as unset.
 fn undefined_documentation_key(
-    context: &DocumentationContext,
+    context: &PackageContext,
     file: &PackageFile,
     sink: &mut DiagnosticSink,
 ) {
@@ -382,7 +382,7 @@ fn undefined_documentation_key(
 /// Reports each export lacking a direct documentation key or explicit exemption
 /// in its package section. Workspace publication replaces these local findings
 /// with findings that also account for documentation in loaded files.
-fn undocumented_export(context: &DocumentationContext, sink: &mut DiagnosticSink) {
+fn undocumented_export(context: &PackageContext, sink: &mut DiagnosticSink) {
     for declaration in context.packages.declarations() {
         let documented = context
             .documentation

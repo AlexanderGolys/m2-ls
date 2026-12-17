@@ -501,6 +501,14 @@ impl ObjectRegistry {
         self.catalog.packages_by_name.get(name)
     }
 
+    /// Whether the catalog's package named `package`, loaded or not, exports
+    /// `name`: `Graphs` exports `graph`.
+    pub fn catalog_package_exports(&self, package: &ObjectName, name: &ObjectName) -> bool {
+        self.catalog_package_id(package)
+            .and_then(|package| self.catalog.packages.get(package))
+            .is_some_and(|objects| objects.objects_by_name.contains_key(name))
+    }
+
     /// The registry as the source sees it at `position`: only the packages
     /// loaded by then.
     pub fn at(&self, position: Position) -> ObjectRegistryView<'_> {
