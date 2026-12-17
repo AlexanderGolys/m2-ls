@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.13.0 - 2026-12-17
+
+- A type made by `new T from x` without `of`, such as
+  `Rod = new Enum from {...}`, is no longer taken for a child of `T`: its
+  parent is `Nothing`, or whatever a `new T from` method chooses. Before,
+  every value of `Rod` was presented as a type, and a lowercase name bound
+  to one, `mapsTo := atom(...)`, drew the S08 type-naming hint.
 
 - The formatter hangs a statement continued on the next line one width, as
   the body after a line-ending `->` or the branch after `then`, and the
