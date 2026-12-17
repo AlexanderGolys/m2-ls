@@ -76,29 +76,40 @@ impl ExportedNames {
     }
 
     /// Reports an export of a single letter; a lone operator symbol such as
-    /// `∏` is no name a session gives its variables.
+    /// `∏` is no name a session gives its variables. `export` itself refuses
+    /// an ASCII letter exported by its own name, matching it against
+    /// `^[[:alpha:]]$`, but lets a synonym or another letter through.
     fn single_letter(export: &PackageExport, sink: &mut DiagnosticSink) {
         let name = export.name.name();
         let mut characters = name.chars();
-        let letter = characters
+        let Some(letter) = characters
             .next()
-            .is_some_and(Macaulay2Conventions::starts_identifier);
-        if !letter || characters.next().is_some() {
+            .filter(|first| Macaulay2Conventions::starts_identifier(*first))
+        else {
+            return;
+        };
+        if characters.next().is_some() {
             return;
         }
-        let refusal = if export.is_synonym() {
-            "Macaulay2 lets a synonym through, yet it takes the letter all the same"
+        let (rule, consequence) = if letter.is_ascii_alphabetic() && !export.is_synonym() {
+            (
+                &catalog::SINGLE_LETTER_EXPORT_REFUSED,
+                "Macaulay2 refuses to export a single letter by its own name, so loading the \
+                 package stops here",
+            )
         } else {
-            "Macaulay2 refuses to export a single letter by its own name"
+            (
+                &catalog::SINGLE_LETTER_EXPORT,
+                "exporting it takes it from every session loading the package",
+            )
         };
         sink.spawn(
-            &catalog::SINGLE_LETTER_EXPORT,
+            rule,
             Finding::new(
                 export.range,
                 format!(
                     "`{name}` is a single letter, the kind of name sessions give their ring \
-                     variables and locals, and exporting it takes it from every session loading \
-                     the package; {refusal}. Use a descriptive name"
+                     variables and locals; {consequence}. Use a descriptive name"
                 ),
             ),
         );

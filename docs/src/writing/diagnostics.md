@@ -100,6 +100,7 @@ next.
 | `E36` | `loop-never-repeats` | warning | a loop whose body always leaves on its first iteration: `for x in L do return x` |
 | `E37` | `export-shadows-prelude` | error | an `export` or `exportMutable` of a name a preloaded package exports, such as Core's `ideal`, which it replaces in every session loading the package |
 | `E38` | `export-shadows-package` | warning | an `export` or `exportMutable` of a name a popular package exports, such as Graphs' `graph`; a session loading both reaches only one of them |
+| `E39` | `single-letter-export-refused` | error | an `export` or `exportMutable` of an ASCII letter by its own name, `export {"x"}`, which Macaulay2 refuses, stopping the package load |
 | `T01` | `parallel-assignment-type` | error | `(a, b) = 5` |
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |
@@ -141,7 +142,7 @@ next.
 | `S30` | `redundant-for-start` | hint | an explicit `from 0` clause, the default start of a numeric `for` loop |
 | `S35` | `prefer-first` | hint | `L#0` expressible as `first L`; a subject the same statement indexes further keeps its index, as in `(a, b) = (y#0, y#1)`, as do an assignment target and a hash table, whose `h#0` looks up the key `0` |
 | `S36` | `prefer-import-from` | hint | `precedence := value Core#"private dictionary"#"precedence"` expressible as `importFrom_Core {"precedence"}`, which makes the symbol itself visible; only a statement of its own, since an import inside a function body comes after its names are resolved |
-| `S37` | `single-letter-export` | warning | an `export` or `exportMutable` of a single letter, even as a synonym `"t" => "temperature"`, a name sessions give their ring variables and locals |
+| `S37` | `single-letter-export` | warning | a single-letter export Macaulay2 lets through, a synonym `"t" => "temperature"` or a non-ASCII letter, which takes the name sessions give their ring variables and locals |
 | `D01` | `unknown-documentation-section` | error | a SimpleDoc keyword or `document` option that does not exist there |
 | `D02` | `malformed-documentation` | error | documentation SimpleDoc or `document` rejects: a repeated section, a multi-line headline, `Inputs` without `Usage`, … |
 | `D03` | `missing-documentation-key` | error | a documentation page without a `Key` |
@@ -183,7 +184,7 @@ itself. Documentation in files loaded by the package counts, while pages in
 unrelated files or other packages do not. Use `undocumented {name}` in the
 package or its loaded documentation to exempt an intentionally undocumented item.
 
-`E37`, `E38` and `S37` check the names the same items make public. `export "f"`
+`E37`, `E38`, `E39` and `S37` check the names the same items make public. `export "f"`
 creates a new symbol `f` in the package, and every session loading the package
 finds it before the symbols of the packages loaded earlier, so a name another
 package exports is taken from that package. Forwarding another package's
@@ -191,7 +192,7 @@ symbol is the work of `exportFrom`, so such an export is always a mistake:
 
 ```m2
 newPackage "P"
-export {"ideal", "graph", "x"}   -- E37: Core's ideal; E38: Graphs' graph; S37
+export {"ideal", "graph", "x"}   -- E37: Core's ideal; E38: Graphs' graph; E39
 exportMutable {"t" => "temperature"}   -- S37: a synonym takes the letter too
 ```
 
@@ -200,8 +201,8 @@ its name. `E37` checks against the packages a session preloads, `E38` against a
 fixed list of widely used packages, such as Graphs, Posets, Schubert2 and
 NormalToricVarieties. A package is never checked against its own catalog
 entry, so the source of a distributed package raises nothing for its own names.
-Macaulay2 itself refuses a single-letter `export "x"`, but lets the synonym form
-through.
+Macaulay2 itself refuses an ASCII letter exported by its own name, so `E39` is an
+error; the synonym form and other letters load, and `S37` warns about them.
 
 Unused bindings are also tagged *unnecessary*, which most editors render by
 fading the name rather than underlining it.

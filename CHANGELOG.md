@@ -2,14 +2,15 @@
 
 ## Unreleased
 
-- Three checks on the names `export` and `exportMutable` make public.
+- Four checks on the names `export` and `exportMutable` make public.
   `E37 export-shadows-prelude` (error) flags a name a preloaded package
   exports, such as `ideal`: the export replaces Core's `ideal` in every
   session loading the package. `E38 export-shadows-package` (warning) flags
   a name a widely used package exports, such as Graphs' `graph`.
-  `S37 single-letter-export` (warning) flags a single letter, the synonym
-  form `"t" => "temperature"` included. A package is never checked against
-  its own catalog entry.
+  `E39 single-letter-export-refused` (error) flags `export {"x"}`, which
+  Macaulay2 refuses, and `S37 single-letter-export` (warning) the single
+  letters it lets through, such as the synonym `"t" => "temperature"`. A
+  package is never checked against its own catalog entry.
 
 ## 2.13.0 - 2026-12-17
 

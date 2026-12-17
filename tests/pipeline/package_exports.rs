@@ -3,8 +3,9 @@
 use crate::support::DocumentSession;
 
 /// A name a preloaded package exports is an error, one a popular package
-/// exports a warning, and a single letter a warning whether exported by its
-/// own name or as a synonym, by `export` and `exportMutable` alike. A package
+/// exports a warning; a letter exported by its own name is an error, as
+/// Macaulay2 refuses it, and one exported as a synonym a warning, by `export`
+/// and `exportMutable` alike. A package
 /// does not shadow its own catalog entry: here the workspace is `Graphs`'s
 /// source.
 #[tokio::test]
@@ -24,7 +25,9 @@ async fn exports_taking_names_of_other_packages_or_sessions_are_reported() {
     let reported = session
         .diagnostics()
         .iter()
-        .filter(|diagnostic| ["E37", "E38", "S37"].contains(&diagnostic["code"].as_str().unwrap()))
+        .filter(|diagnostic| {
+            ["E37", "E38", "E39", "S37"].contains(&diagnostic["code"].as_str().unwrap())
+        })
         .map(|diagnostic| {
             (
                 diagnostic["code"].as_str().unwrap().to_string(),
@@ -37,7 +40,7 @@ async fn exports_taking_names_of_other_packages_or_sessions_are_reported() {
     let expected = [
         ("E37", 1, 1, 8),
         ("E38", 2, 1, 17),
-        ("S37", 2, 1, 26),
+        ("E39", 1, 1, 26),
         ("S37", 2, 2, 15),
     ]
     .map(|(code, severity, line, character)| (code.to_string(), severity, line, character));

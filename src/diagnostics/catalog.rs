@@ -361,10 +361,10 @@ PREFER_IMPORT_FROM {
     }
 
     /// An `export` or `exportMutable` of a single letter, the kind of name
-    /// sessions give their ring variables and locals. Macaulay2 refuses to
-    /// export a single letter by its own name; a synonym such as
-    /// `"t" => "temperature"` passes, yet takes the letter from the sessions
-    /// all the same.
+    /// sessions give their ring variables and locals, that Macaulay2 lets
+    /// through: a synonym such as `"t" => "temperature"`, or a non-ASCII
+    /// letter such as `α`. It takes the letter from the sessions all the same;
+    /// an ASCII letter exported by its own name is refused, which is E39's.
     ///
     /// ```m2
     /// newPackage "P"
@@ -760,6 +760,21 @@ EXPORT_SHADOWS_PACKAGE {
         code: "E38",
         name: "export-shadows-package",
         severity: WARNING,
+    }
+
+    /// An `export` or `exportMutable` of an ASCII letter by its own name,
+    /// which `export` refuses, so loading the package stops there. A synonym
+    /// such as `"t" => "temperature"` passes and is S37's.
+    ///
+    /// ```m2
+    /// newPackage "P"
+    /// export {"x"}
+    /// x = 1
+    /// ```
+SINGLE_LETTER_EXPORT_REFUSED {
+        code: "E39",
+        name: "single-letter-export-refused",
+        severity: ERROR,
     }
 
     /// `x <- y` used as an assignment target, alone or inside a parallel
