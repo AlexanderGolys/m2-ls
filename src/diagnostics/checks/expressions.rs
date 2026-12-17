@@ -28,12 +28,13 @@ use crate::analysis::{
     Operator, OperatorSyntax, OptionDeclaration, RingVariableError, TypeChecker,
 };
 use crate::diagnostics::rewrites::{RewriteKind, RewriteSite, RewriteSites};
-use crate::diagnostics::{catalog, DiagnosticRule, Finding};
+use crate::diagnostics::{catalog, DiagnosticRule, Finding, FindingFix};
 use crate::document::FileProperties;
 use crate::meta::BindingRole;
 use crate::node_metadata::{ParsedCell, SyntaxSnapshot};
 use crate::object_registry::{ObjectKnowledge, ObjectName, ObjectRegistry, ObjectRegistryView};
 use crate::source::{DocumentSource, SourceNavigation, SyntaxNavigation, SyntaxSource};
+use crate::source_package::SourcePackages;
 use crate::syntax::{
     AssignmentOperator, AssignmentParts, AssignmentSyntax, AssignmentTarget, AssignmentTraversal,
     ControlSyntax, Destructuring, ExpressionSyntax, NewSyntax, PackedArguments,
@@ -78,6 +79,9 @@ pub(super) struct ExpressionContext<'a> {
     pub source: &'a SyntaxNavigation<'a, DocumentSource>,
     /// Object and type facts, positioned at each expression.
     pub knowledge: &'a ObjectRegistry,
+    /// The packages the document declares, whose sections import packages
+    /// through their `newPackage` calls.
+    pub packages: &'a SourcePackages,
     /// The live update being checked, which decides the expressions whose
     /// published findings are kept; `None` checks every expression.
     pub update: Option<&'a LiveUpdate<'a>>,
@@ -391,6 +395,74 @@ impl<'a> ExpressionChecks<'a, '_> {
                 binding.name.name() == name && binding.scope_idx == 0 && binding.potential_export
             });
         (!bound).then_some(symbol)
+    }
+
+    /// How the `unbound` names came to hold symbols and how to bind them: the
+    /// clause ending a type error they cause, and an import of each catalog
+    /// package exporting one of them, the popular packages first. For
+    /// `G = graph({{1, 2}})` without Graphs loaded the clause is
+    ///
+    /// ```text
+    /// `graph` has no binding, so it is a symbol: import it from `Graphs`,
+    /// `EdgeIdeals` or `Cremona`
+    /// ```
+    ///
+    /// and the fixes import each of the three. `None` without unbound names.
+    fn unbound_origin(&self, unbound: &[&Symbol]) -> Option<(String, Vec<FindingFix>)> {
+        let names = unbound
+            .iter()
+            .map(|symbol| format!("`{}`", symbol.text()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (subject, pronoun) = match unbound {
+            [] => return None,
+            [_] => (format!("{names} has no binding, so it is a symbol"), "it"),
+            _ => (
+                format!("{names} have no binding, so they are symbols"),
+                "them",
+            ),
+        };
+        let source = self.context.source;
+        let mut remedies = Vec::new();
+        let mut fixes = Vec::new();
+        for symbol in unbound {
+            let exporters = self
+                .context
+                .knowledge
+                .catalog_packages_exporting(&ObjectName::new(symbol.text()));
+            let Some((last, others)) = exporters.split_last() else {
+                continue;
+            };
+            let packages = match others {
+                [] => format!("`{last}`"),
+                others => format!("`{}` or `{last}`", others.join("`, `")),
+            };
+            let object = match unbound {
+                [_] => pronoun.to_string(),
+                _ => format!("`{}`", symbol.text()),
+            };
+            remedies.push(format!("import {object} from {packages}"));
+            let slot = source.position_for_syntax(*symbol).and_then(|position| {
+                self.context
+                    .packages
+                    .import_slot_at(position, source.syntax(), source)
+            });
+            if let Some(slot) = slot {
+                fixes.extend(
+                    exporters
+                        .iter()
+                        .map(|package| FindingFix::import(&slot, package)),
+                );
+            }
+        }
+        let mut imported = HashSet::new();
+        fixes.retain(|fix| imported.insert(fix.title.clone()));
+        let remedy = if remedies.is_empty() {
+            format!("define or import {pronoun}")
+        } else {
+            remedies.join(", ")
+        };
+        Some((format!("{subject}: {remedy}"), fixes))
     }
 
     /// Rejects floating-point keys in pairs and indexed reads or writes.
@@ -1437,17 +1509,25 @@ impl<'a> ExpressionChecks<'a, '_> {
             let Some(actual) = self.type_outside(operand, CoreType::HashTable, knowledge) else {
                 continue;
             };
-            let reason = match self.unbound_symbol(operand, knowledge) {
-                Some(symbol) => format!(
-                    "`{}` has no binding, so it is a symbol: define or import it",
-                    symbol.text()
-                ),
-                None => format!("this expression has type `{actual}`: give a type here"),
+            let origin = self
+                .unbound_symbol(operand, knowledge)
+                .and_then(|symbol| self.unbound_origin(&[symbol]));
+            let (reason, fixes) = origin.unwrap_or_else(|| {
+                (
+                    format!("this expression has type `{actual}`: give a type here"),
+                    Vec::new(),
+                )
+            });
+            let Some(range) = self.context.source.range_for_syntax(operand) else {
+                continue;
             };
-            self.spawn(
+            self.sink.spawn(
                 &catalog::NEW_OPERAND_NOT_HASH_TABLE,
-                operand,
-                format!("`new` requires a hash table as its {slot}, which Macaulay2 checks when the line runs, but {reason}"),
+                Finding::new(
+                    range,
+                    format!("`new` requires a hash table as its {slot}, which Macaulay2 checks when the line runs, but {reason}"),
+                )
+                .with_fixes(fixes),
             );
         }
     }
@@ -1747,16 +1827,11 @@ impl<'a> ExpressionChecks<'a, '_> {
             .operands
             .iter()
             .filter_map(|operand| self.unbound_symbol(operand, knowledge))
-            .map(|symbol| format!("`{}`", symbol.text()))
             .collect::<Vec<_>>();
-        let origin = match unbound.as_slice() {
-            [] => String::new(),
-            [name] => format!("; {name} has no binding, so it is a symbol: define or import it"),
-            names => format!(
-                "; {} have no binding, so they are symbols: define or import them",
-                names.join(", ")
-            ),
-        };
+        let (origin, fixes) = self
+            .unbound_origin(&unbound)
+            .map(|(clause, fixes)| (format!("; {clause}"), fixes))
+            .unwrap_or_default();
         let source = self.context.source;
         let (first, last) = application.extent;
         let (Some(first), Some(last)) = (source.syntax_bytes(first), source.syntax_bytes(last))
@@ -1771,7 +1846,8 @@ impl<'a> ExpressionChecks<'a, '_> {
                     "No method of `{}` accepts operands of types ({operands}){origin}",
                     application.operator.token.name()
                 ),
-            ),
+            )
+            .with_fixes(fixes),
         );
     }
 

@@ -171,6 +171,40 @@ impl Default for ObjectRegistry {
 }
 
 impl ObjectRegistry {
+    /// Packages distributed with Macaulay2, none of them preloaded, that
+    /// sessions commonly load: a curated list of the widely used ones, the
+    /// most widely used first, as judged rather than measured. Their exports
+    /// are the names a package should not take from its users, and the
+    /// packages an unbound name is first proposed to be imported from.
+    pub const POPULAR_PACKAGES: [&str; 26] = [
+        "Graphs",
+        "NormalToricVarieties",
+        "Posets",
+        "SimplicialComplexes",
+        "Schubert2",
+        "NumericalAlgebraicGeometry",
+        "EdgeIdeals",
+        "Matroids",
+        "FourTiTwo",
+        "Normaliz",
+        "Bertini",
+        "BernsteinSato",
+        "TestIdeals",
+        "gfanInterface",
+        "PHCpack",
+        "MonodromySolver",
+        "InvariantRing",
+        "BoijSoederberg",
+        "RandomIdeals",
+        "SchurRings",
+        "DGAlgebras",
+        "CompleteIntersectionResolutions",
+        "MultiprojectiveVarieties",
+        "RationalMaps",
+        "Cremona",
+        "SpectralSequences",
+    ];
+
     /// The registry of the catalog `corpus`, one JSON record per line, with the
     /// default packages loaded.
     pub fn load(corpus: &str) -> Self {
@@ -507,6 +541,27 @@ impl ObjectRegistry {
         self.catalog_package_id(package)
             .and_then(|package| self.catalog.packages.get(package))
             .is_some_and(|objects| objects.objects_by_name.contains_key(name))
+    }
+
+    /// The catalog's packages exporting `name`, loaded or not: those of
+    /// [`Self::POPULAR_PACKAGES`] first, in its order, then the others by
+    /// name. `graph` gives `Graphs`, `Cremona`, `EdgeIdeals`.
+    pub fn catalog_packages_exporting(&self, name: &ObjectName) -> Vec<&str> {
+        let mut packages = self
+            .catalog
+            .packages
+            .iter()
+            .filter(|(_, objects)| objects.objects_by_name.contains_key(name))
+            .filter_map(|(package, _)| self.package_name(package))
+            .collect::<Vec<_>>();
+        packages.sort_by_key(|package| {
+            let popularity = Self::POPULAR_PACKAGES
+                .iter()
+                .position(|popular| popular == package)
+                .unwrap_or(Self::POPULAR_PACKAGES.len());
+            (popularity, *package)
+        });
+        packages
     }
 
     /// The registry as the source sees it at `position`: only the packages

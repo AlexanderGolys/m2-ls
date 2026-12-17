@@ -203,6 +203,7 @@ fn spawn_all(
         analysis,
         source: &navigation,
         knowledge,
+        packages,
         update,
     };
     for cell in syntax.cells() {

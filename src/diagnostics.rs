@@ -46,7 +46,7 @@ use tower_lsp::Client;
 use crate::analysis::{MethodDeclarationOption, MethodOptionSlot};
 use crate::document::DocumentSnapshot;
 use crate::object_registry::ObjectName;
-use crate::package_index::SourceResolver;
+use crate::package_index::{PackageImportSlot, SourceResolver};
 use crate::settings::DiagnosticSettings;
 use crate::source_package::PackageExport;
 use crate::workspace_index::WorkspaceIndex;
@@ -147,6 +147,17 @@ pub struct FindingFix {
     pub replacement: String,
 }
 
+impl FindingFix {
+    /// The fix importing `package` at `slot`.
+    pub fn import(slot: &PackageImportSlot, package: &str) -> Self {
+        Self {
+            title: format!("Import `{package}`"),
+            range: slot.range,
+            replacement: slot.written(package),
+        }
+    }
+}
+
 /// What a check reports: the span it flags, the explanation, the related
 /// locations behind it, and the edits fixing it that the check knows, the
 /// preferred one first. The check's diagnostic supplies everything else.
@@ -212,6 +223,12 @@ impl Finding {
             slot.at,
             slot.written(option, value),
         )
+    }
+
+    /// The finding, also fixed by each of `fixes`, after the fixes it has.
+    pub fn with_fixes(mut self, fixes: impl IntoIterator<Item = FindingFix>) -> Self {
+        self.fixes.extend(fixes);
+        self
     }
 
     /// The finding, additionally pointing at `range` for the reason `message`.

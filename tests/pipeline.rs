@@ -10,6 +10,7 @@ mod pipeline {
     mod lsp;
     mod package_documentation;
     mod package_exports;
+    mod package_imports;
     mod revisions;
     mod workspace_files;
 }

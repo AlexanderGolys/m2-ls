@@ -18,38 +18,6 @@ use crate::source_package::PackageExport;
 pub(super) struct ExportedNames;
 
 impl ExportedNames {
-    /// Packages distributed with Macaulay2, none of them preloaded, that a
-    /// session commonly loads: a curated list of the widely used ones, whose
-    /// names a package should not take from its users.
-    const POPULAR_PACKAGES: [&str; 26] = [
-        "BernsteinSato",
-        "Bertini",
-        "BoijSoederberg",
-        "CompleteIntersectionResolutions",
-        "Cremona",
-        "DGAlgebras",
-        "EdgeIdeals",
-        "FourTiTwo",
-        "Graphs",
-        "InvariantRing",
-        "Matroids",
-        "MonodromySolver",
-        "MultiprojectiveVarieties",
-        "NormalToricVarieties",
-        "Normaliz",
-        "NumericalAlgebraicGeometry",
-        "PHCpack",
-        "Posets",
-        "RandomIdeals",
-        "RationalMaps",
-        "Schubert2",
-        "SchurRings",
-        "SimplicialComplexes",
-        "SpectralSequences",
-        "TestIdeals",
-        "gfanInterface",
-    ];
-
     /// Spawns the diagnostics on every export of the document, those of its
     /// package sections and those whose package a loader supplies.
     pub(super) fn spawn(context: &PackageContext, sink: &mut DiagnosticSink) {
@@ -139,8 +107,9 @@ impl ExportedNames {
                 ),
             )
         } else {
-            let popular = Self::other_exporters(registry, owner, export, Self::POPULAR_PACKAGES)
-                .collect::<Vec<_>>();
+            let popular =
+                Self::other_exporters(registry, owner, export, ObjectRegistry::POPULAR_PACKAGES)
+                    .collect::<Vec<_>>();
             let [first, ..] = popular.as_slice() else {
                 return;
             };

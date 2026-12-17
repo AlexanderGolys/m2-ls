@@ -48,6 +48,23 @@ Each of these fixes the diagnostic it is attached to:
   becomes `f = method(Dispatch => Type, TypicalValue => Boolean)`, with the
   installations left as they are.
 
+**Import `P`** — `T05`, `E33`
+: Offered when a type error comes from a name with no binding that catalog
+  packages export, one action per package, the widely used packages first;
+  the first is the one **Fix all in file** applies. `G = graph({{1, 2}})`
+  without Graphs loaded is a call of the symbol `graph`, which Graphs,
+  EdgeIdeals and Cremona export. In a script the import is a line
+  `needsPackage "Graphs"` after the imports above the use, or before the first
+  statement; in a package section `"Graphs"` joins the `PackageImports` of its
+  `newPackage` call, which the action adds when the call has none:
+
+  ```m2
+  newPackage("P", PackageImports => {"Posets"})
+  G = graph({{1, 2}})
+  ```
+
+  becomes `newPackage("P", PackageImports => {"Posets", "Graphs"})`.
+
 **Capitalize option key** — `S01`
 : Changes `verbose` to `Verbose` in an option declaration or call, when
   capitalizing the first letter is enough to produce a PascalCase name.

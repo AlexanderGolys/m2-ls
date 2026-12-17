@@ -19,7 +19,9 @@ use tower_lsp::lsp_types::{Position, Range as TextRange};
 use crate::macaulay2::Macaulay2Conventions;
 use crate::node_metadata::SyntaxSnapshot;
 use crate::object_registry::ObjectName;
-use crate::package_index::PackageLoadingOption;
+use crate::package_index::{
+    collect_imported_packages_in_tree, PackageImportSlot, PackageLoadingOption,
+};
 use crate::source::{ByteRange, DocumentSpan, SourceNavigation, SymbolMention};
 use crate::string_literal::LiteralSource;
 use crate::syntax::ExpressionSyntax;
@@ -65,6 +67,9 @@ pub struct PackageDeclaration {
     pub exports: Vec<PackageExport>,
     /// The packages its `PackageExports` option loads along with it.
     pub exported_packages: Vec<ObjectName>,
+    /// Where its `newPackage` call imports one more package; `None` when its
+    /// `PackageImports` is given by an expression other than a list.
+    pub import_slot: Option<PackageImportSlot>,
 }
 
 /// One symbol a package exports. `"S" => "f"` exports `S` as a synonym of the
@@ -181,6 +186,8 @@ enum PackageCall {
         name: ObjectName,
         /// Packages exported by this declaration.
         exported_packages: Vec<ObjectName>,
+        /// Where the call imports one more package.
+        import_slot: Option<PackageImportSlot>,
     },
     /// A package closing call and its name.
     Closing {
@@ -228,6 +235,7 @@ impl SourcePackages {
                 bytes,
                 name,
                 exported_packages,
+                import_slot,
             } = call
             else {
                 continue;
@@ -257,6 +265,7 @@ impl SourcePackages {
                 section: source.range_for_bytes(bytes.start..section_end),
                 exports: Vec::new(),
                 exported_packages: exported_packages.clone(),
+                import_slot: import_slot.clone(),
             });
         }
         let mut packages = Self {
@@ -333,6 +342,37 @@ impl SourcePackages {
         }
         self.declaration_at(position)
             .map_or(&[], |declaration| &declaration.exports)
+    }
+
+    /// Where code at `position` imports one more package: into the
+    /// `PackageImports` of the package section containing it or, outside
+    /// every section, as a statement on the line after the last import
+    /// before `position`, else on the line of the file's first statement.
+    pub fn import_slot_at(
+        &self,
+        position: Position,
+        syntax: &SyntaxSnapshot,
+        source: &(impl SourceNavigation + ?Sized),
+    ) -> Option<PackageImportSlot> {
+        if let Some(declaration) = self.declaration_at(position) {
+            return declaration.import_slot.clone();
+        }
+        let after_imports = collect_imported_packages_in_tree(syntax, source)
+            .into_iter()
+            .map(|import| import.effective_from)
+            .filter(|end| *end <= position)
+            .max()
+            .map(|end| end.line + 1);
+        let first_statement = || {
+            syntax
+                .cells()
+                .iter()
+                .find(|cell| cell.syntax().is_some())
+                .map(|cell| source.range_for_bytes(cell.document_range()).start.line)
+        };
+        after_imports
+            .or_else(first_statement)
+            .map(PackageImportSlot::statement)
     }
 
     /// Mutable access to the package declaration active at the supplied source position.
@@ -439,6 +479,7 @@ impl<'ast, S: SourceNavigation + ?Sized> Visit<'ast> for PackageCallCollector<'_
                             bytes,
                             name: ObjectName::new(name),
                             exported_packages,
+                            import_slot: PackageImportSlot::of_declaration(call, self.source),
                         });
                     }
                 } else if head == PACKAGE_CLOSER {

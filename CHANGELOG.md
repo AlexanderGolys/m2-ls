@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A type error caused by a name with no binding that catalog packages
+  export, such as `G = graph({{1, 2}})` without Graphs loaded, names those
+  packages, the widely used ones first: `T05` and `E33` say "import it from
+  `Graphs`, `EdgeIdeals` or `Cremona`", and offer importing each as a quick
+  fix. A script gains a `needsPackage "Graphs"` line after its imports; a
+  package section adds `"Graphs"` to the `PackageImports` of its
+  `newPackage` call.
+
 - Four checks on the names `export` and `exportMutable` make public.
   `E37 export-shadows-prelude` (error) flags a name a preloaded package
   exports, such as `ideal`: the export replaces Core's `ideal` in every

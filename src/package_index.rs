@@ -12,6 +12,7 @@ use std::{env, iter, str, thread};
 
 use m2_syn::nodes::{Expr, ExprBinary};
 use m2_syn::visit::{self, Visit};
+use m2_syn::Token;
 use tower_lsp::lsp_types::{Location, Position, Range as TextRange, Url};
 
 use crate::object_registry::ObjectName;
@@ -739,6 +740,97 @@ impl PackageLoadingOption {
             .flatten()
             .filter(|package| package.literal_source(source).is_some())
             .collect()
+    }
+}
+
+/// Where one more package is imported, so that the code after it sees the
+/// package's exports: the edit importing `P` replaces [`Self::range`] by a
+/// prefix, the string `"P"` and a suffix.
+///
+/// In a script the import is a statement of its own, a new line
+/// `needsPackage "P"`. In a package section the package joins the
+/// `PackageImports` of the section's `newPackage` call:
+///
+/// ```m2
+/// newPackage("Q", PackageImports => {"Posets"}) -- {"Posets", "P"}
+/// newPackage("Q", Version => "1.0")             -- adds PackageImports => {"P"}
+/// newPackage "Q"                                -- ("Q", PackageImports => {"P"})
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageImportSlot {
+    /// The span the edit replaces, empty where it only inserts.
+    pub range: TextRange,
+    /// The text written before the package's string.
+    prefix: String,
+    /// The text written after the package's string.
+    suffix: String,
+}
+
+impl PackageImportSlot {
+    /// The function a script imports a package with, loading it unless it is
+    /// loaded already.
+    const IMPORT_FUNCTION: &str = "needsPackage";
+
+    /// A `needsPackage` statement on a line of its own, inserted at the start
+    /// of `line`.
+    pub fn statement(line: u32) -> Self {
+        let start = Position::new(line, 0);
+        Self {
+            range: TextRange::new(start, start),
+            prefix: format!("{} ", Self::IMPORT_FUNCTION),
+            suffix: "\n".to_string(),
+        }
+    }
+
+    /// The `PackageImports` of the `newPackage` call `call`; `None` when the
+    /// option is given by an expression other than a list.
+    pub fn of_declaration(
+        call: &ExprBinary,
+        source: &(impl SourceNavigation + ?Sized),
+    ) -> Option<Self> {
+        let key = PackageLoadingOption::Imports.key();
+        let arrow = <Token![=>]>::SPELLING;
+        let Some(arguments) = call.right.delimiter() else {
+            let name = source.text_for_syntax(call.right.as_ref())?;
+            return Some(Self {
+                range: source.range_for_syntax(call.right.as_ref())?,
+                prefix: format!("({name}, {key} {arrow} {{"),
+                suffix: "})".to_string(),
+            });
+        };
+        let imports = call
+            .right
+            .arguments()
+            .into_iter()
+            .flatten()
+            .find_map(|argument| match argument {
+                Expr::Option(option) if option.key.symbol_name() == Some(key) => {
+                    Some(option.value.as_ref())
+                }
+                _ => None,
+            });
+        let (closing, prefix, suffix) = match imports {
+            None => (arguments, format!(", {key} {arrow} {{"), "}"),
+            Some(list @ Expr::List(_)) => {
+                let listed = list
+                    .collection_elements()
+                    .is_some_and(|elements| !elements.is_empty());
+                let separator = if listed { ", " } else { "" };
+                (list.delimiter()?, separator.to_string(), "")
+            }
+            Some(_) => return None,
+        };
+        let at = source.range_for_syntax(&closing.closing_span()?)?.start;
+        Some(Self {
+            range: TextRange::new(at, at),
+            prefix,
+            suffix: suffix.to_string(),
+        })
+    }
+
+    /// The text importing `package` at the slot.
+    pub fn written(&self, package: &str) -> String {
+        format!("{}\"{package}\"{}", self.prefix, self.suffix)
     }
 }
 
