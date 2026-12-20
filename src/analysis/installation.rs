@@ -888,9 +888,17 @@ impl Analysis {
         }
         let annotation = codomain_annotation(&parts)?;
         let annotated = ObjectName::new(annotation.symbol_name()?);
+        // The method may be declared by a loader, as `rod` in a package file
+        // whose fragments install on it, so its head resolves through the index.
+        let position = installation.span.start;
         let repeats_typical_value = match &installation.method.head {
-            MethodHead::Function(name) => self
-                .function_at(name.name(), installation.span.start)
+            MethodHead::Function(name) => TypeChecker::new(self, knowledge)
+                .called_function_at(
+                    name.name(),
+                    self.find_scope_at(position).unwrap_or(0),
+                    position,
+                    knowledge,
+                )
                 .is_some_and(|function| {
                     function.is_method_function()
                         && function.typical_value.as_ref() == Some(&annotated)
