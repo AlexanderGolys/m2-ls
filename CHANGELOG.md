@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.14.1 - 2026-12-20
 
 - S23 `predicate-function-closure` is removed: a predicate such as `isGood`
   defined as a function closure is no longer reported.
@@ -8,6 +8,25 @@
 - `S27 redundant-method-codomain` also flags an annotation repeating what an
   installed composition `f @@ g` returns as `f` does, as `Net` in
   `net Rod := Net => net @@ rodOutline`, and offers to remove it.
+
+- `S27 redundant-method-codomain` sees the `TypicalValue` of a method a
+  loader declares: in a package fragment, `rod QQ := Rod => …` is flagged
+  when the package file declared `rod = method(TypicalValue => Rod)`.
+  Before, only a declaration in the same file counted.
+
+- `S38 forwarding-lambda` (hint) flags a lambda passing its sole parameter
+  straight to a lowercase function already bound where it is written, as
+  `toString Rod := rod' -> toJSON rod'`, and offers to replace it with the
+  function itself.
+
+- A chained installation `f A := f B := C => x -> …` shares its one
+  annotation across every link: T03 no longer asks the outer links to
+  annotate again, and codomain checks run once, on the last link.
+
+- The subscript `_` no longer carries the `memberAccess` semantic-token
+  modifier: it is an ordinary installable operator, and the `0` of `L_0`
+  stays a number. `.` and binary `#` keep the modifier; a ring generator
+  selected by `R_0` keeps its algebraic variable token.
 
 ## 2.14.0 - 2026-12-20
 
