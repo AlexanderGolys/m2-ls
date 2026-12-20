@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- S23 `predicate-function-closure` is removed: a predicate such as `isGood`
+  defined as a function closure is no longer reported.
+
 - `S27 redundant-method-codomain` also flags an annotation repeating what an
   installed composition `f @@ g` returns as `f` does, as `Net` in
   `net Rod := Net => net @@ rodOutline`, and offers to remove it.

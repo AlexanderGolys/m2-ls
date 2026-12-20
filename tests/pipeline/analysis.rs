@@ -6074,9 +6074,6 @@ async fn predicates_declare_boolean_methods() {
         ("isGood = method(TypicalValue => ZZ)\n", "S22", true),
         ("isGood = method(TypicalValue => Boolean)\n", "S22", false),
         ("isolated = method()\n", "S22", false),
-        ("isGood = n -> n > 0\n", "S23", true),
-        ("isGood = method(TypicalValue => Boolean)\n", "S23", false),
-        ("isolated = n -> n\n", "S23", false),
     ] {
         session.replace(source).await;
         session.save().await;

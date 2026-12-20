@@ -132,7 +132,6 @@ next.
 | `S20` | `header-constructor` | hint | `new T from values` expressible as `T values` for a known `HeaderType`, with List or Sequence input |
 | `S21` | `wrapper-constructor` | hint | `new T from values` expressible as `T values` for a known `WrapperType`, with List or Sequence input |
 | `S22` | `predicate-typical-value` | warning | a predicate (`is` and an uppercase letter, as in `isPrime`) whose `method()` declaration does not set `TypicalValue => Boolean`, or an installation of one that annotates another result type |
-| `S23` | `predicate-function-closure` | hint | a predicate defined as a function closure rather than as a method |
 | `S24` | `inline-null-binding` | hint | `v := e; if v =!= null then y = v else y = w` expressible as `y = e ?? w`, dropping the local |
 | `S32` | `error-catching-rewrite` | hint | a `??` rewrite of `S04`, `S11` or `S24` whose tested value may fail, which `??` would turn into the fallback; only with [`errorCatchingRewrites`](../getting-started/configuration.md#diagnostics) |
 | `S25` | `prefer-augmented-assignment` | hint | `prefix = prefix \| "X"` expressible as `prefix \|= "X"`, for a symbol target and an operator with an augmented form |

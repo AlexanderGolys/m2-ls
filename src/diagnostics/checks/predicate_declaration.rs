@@ -23,8 +23,8 @@ pub(super) struct PredicateDeclaration<'context, 'source> {
 }
 
 impl PredicateDeclaration<'_, '_> {
-    /// Reports each predicate defined as a function closure, and each
-    /// predicate method declared without Boolean as its typical value.
+    /// Reports each predicate method declared without Boolean as its typical
+    /// value.
     pub(super) fn spawn(context: &DocumentContext<'_>, sink: &mut DiagnosticSink) {
         let mut checks = PredicateDeclaration { context, sink };
         for cell in context.syntax.cells().iter().filter_map(ParsedCell::syntax) {
@@ -32,7 +32,7 @@ impl PredicateDeclaration<'_, '_> {
         }
     }
 
-    /// A global assignment of a predicate name.
+    /// Checks a global assignment of a predicate name to `method(...)`.
     fn declaration(&mut self, assignment: &ExprAssign) {
         let parts = assignment.parts();
         let AssignmentTarget::Symbol(symbol) = parts.target else {
@@ -45,20 +45,6 @@ impl PredicateDeclaration<'_, '_> {
         let Some(range) = self.context.source.range_for_syntax(symbol) else {
             return;
         };
-        if parts.value.assigned_function().is_some() {
-            self.sink.spawn(
-                &catalog::PREDICATE_FUNCTION_CLOSURE,
-                Finding::new(
-                    range,
-                    format!(
-                        "`{name}` is a predicate: define it as a method, \
-                         `{name} = method(TypicalValue => {})`, and install its implementations",
-                        CoreType::Boolean.object_name()
-                    ),
-                ),
-            );
-            return;
-        }
         let Some(Expr::Binary(call)) = parts.value.unparenthesized() else {
             return;
         };

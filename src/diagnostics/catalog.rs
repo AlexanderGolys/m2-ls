@@ -553,18 +553,6 @@ PREDICATE_TYPICAL_VALUE {
         severity: WARNING,
     }
 
-    /// A predicate defined as a function closure, which cannot dispatch on its
-    /// arguments or declare a typical value, rather than as a method.
-    ///
-    /// ```m2
-    /// isGood = n -> n > 0
-    /// ```
-PREDICATE_FUNCTION_CLOSURE {
-        code: "S23",
-        name: "predicate-function-closure",
-        severity: HINT,
-    }
-
     /// A multi-character ring variable such as `x0`, which is a separate
     /// symbol rather than the indexed variable `x_0`.
     ///
