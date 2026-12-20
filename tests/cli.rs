@@ -499,6 +499,12 @@ fn formatter_follows_the_core_layout_rules() {
             "f = x -> (\nif x then (\ny)\nelse x+1)\n",
             "f = x -> (\n    if x then (\n        y)\n    else x + 1)\n",
         ),
+        (
+            "splitLists puts every element of a broken list on its own line",
+            "[formatting]\nprofile = \"experimental\"\n[formatting.lines]\nbreaks = \"normalize\"\n",
+            "L = {a, b,\nc}\nM = {1, 2}\n",
+            "L = {\n    a,\n    b,\n    c\n    }\nM = {1, 2}\n",
+        ),
     ];
     for (rule, settings, source, expected) in cases {
         fs::write(workspace.0.join("settings.toml"), settings).unwrap();

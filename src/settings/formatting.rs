@@ -237,6 +237,9 @@ pub struct LayoutSettings {
     pub close_paren: CloserPlacement,
     /// The `}` of a multi-line `{` list.
     pub close_brace: CloserPlacement,
+    /// Whether a `{…}` list with one element on a line of its own puts every
+    /// element on its own line: `{a,` / `b, c}` becomes one element a line.
+    pub split_lists: bool,
     /// When a parenthesized function body starts on the line after `-> (`.
     pub function_body: FunctionBodyLayout,
     /// Whether a `;` ends its line.

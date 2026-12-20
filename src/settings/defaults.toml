@@ -65,6 +65,7 @@ trimTrailingWhitespace = true
 [formatting.layout]
 closeParen = "hug"                          # "hug": last); "ownLine"
 closeBrace = "ownLine"                      # "ownLine": } alone, at the body's indent; "hug"
+splitLists = false                          # true: a list with an element on a line of its own gets one element per line
 functionBody = "breakWhenMultiStatement"    # "always", "breakWhenMultiStatement", "keep"
 statements = "onePerLine"                   # "onePerLine": a line ends at each ;  "keep"
 singleLineIf = "whenFits"                   # "whenFits", "never", "keep"

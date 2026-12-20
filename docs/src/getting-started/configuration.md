@@ -183,6 +183,10 @@ to every file.
   after the last element, `last)`, or on a line of its own. A group with
   content after its opener always hugs.
 
+`formatting.layout.splitLists` (boolean, default `false`; `true` in the `experimental` profile)
+: When any element of a `{…}` list starts a line of its own, every element
+  does: one per line.
+
 `formatting.layout.functionBody` (`"breakWhenMultiStatement"`, `"always"` or `"keep"`, default `"breakWhenMultiStatement"`)
 : When the line breaks after `-> (` or `do (`.
 

@@ -10,7 +10,8 @@
 use std::ops::Range;
 
 use m2_syn::nodes::{
-    Cell, DoClause, ElementsPack, Expr, ExprAssign, ExprBinary, ExprFunction, ExprIf, ParamsPack,
+    Cell, DoClause, Elements, ElementsPack, Expr, ExprAssign, ExprBinary, ExprFunction, ExprIf,
+    ExprList, ParamsPack,
 };
 use m2_syn::visit::{self, Visit};
 use m2_syn::{Punctuated, Spanned};
@@ -368,6 +369,24 @@ impl<'a> LineStructure<'a> {
         }
     }
 
+    /// `layout.splitLists`: once an element of `list` starts its line, every
+    /// element starts its own line, the first one included.
+    fn list_elements(&mut self, list: &ExprList) {
+        let Some(Elements::Pack(pack)) = &list.elems else {
+            return;
+        };
+        let elements: Vec<_> = pack.elems.iter().filter_map(|e| self.bytes(e)).collect();
+        let broken = elements
+            .iter()
+            .any(|bytes| self.breaks.starts_line(bytes.start));
+        if !(self.settings.layout.split_lists && broken) {
+            return;
+        }
+        for bytes in &elements {
+            self.breaks.split_before(bytes.start);
+        }
+    }
+
     /// The `;` ending each of `statements`.
     fn semicolons(&self, statements: &[m2_syn::nodes::Stmt]) -> Vec<Range<usize>> {
         statements
@@ -386,6 +405,9 @@ impl<'ast> Visit<'ast> for LineStructure<'_> {
                 _ => Vec::new(),
             };
             self.statements(semicolons.into_iter(), expression);
+        }
+        if let (Stage::Statements, Expr::List(list)) = (self.stage, expression) {
+            self.list_elements(list);
         }
         visit::visit_expr(self, expression);
     }
