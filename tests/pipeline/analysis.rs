@@ -1483,6 +1483,18 @@ async fn method_codomain_diagnostics_offer_annotation_quick_fixes() {
     session.replace("f ZZ := x -> mystery x\n").await;
     assert!(!session.diagnostic_codes().contains(&"T03"));
 
+    session.replace("f ZZ :=\nf QQ := List => x -> {x}\n").await;
+    assert!(
+        session.diagnostic_lines("T03").is_empty(),
+        "every link of a chain shares its last link's annotation"
+    );
+    session.replace("f ZZ :=\nf QQ := x -> {x}\n").await;
+    assert_eq!(
+        session.diagnostic_lines("T03"),
+        [1],
+        "a chain's shared lambda is annotated once, on its last link"
+    );
+
     session
         .replace("g = method(Dispatch => Thing, TypicalValue => List)\ng ZZ := x -> {x}\n")
         .await;

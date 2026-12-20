@@ -303,6 +303,15 @@ pub struct AssignmentParts<'ast> {
 }
 
 impl<'ast> AssignmentParts<'ast> {
+    /// The next link when the value is itself an assignment, as `f B := …` of
+    /// `f A := f B := …`, which stores the same value under both targets.
+    pub fn chained(&self) -> Option<&'ast ExprAssign> {
+        match self.value {
+            Expr::Assign(chained) => Some(chained),
+            _ => None,
+        }
+    }
+
     /// The expressions an installation by `:=` dispatches on, which Macaulay2
     /// requires to be hash tables, such as types: `ZZ` and `QQ` of
     /// `f(ZZ, QQ) := …`, `T` and `S` of `T + S := …`, `T` of `- T := …`, and

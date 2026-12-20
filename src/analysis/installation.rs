@@ -873,7 +873,8 @@ impl Analysis {
     /// inference deduces from the installed function. The returned range
     /// includes the annotation arrow and following whitespace, leaving the
     /// installed expression intact. Annotations containing comments are
-    /// retained to avoid deleting commentary.
+    /// retained to avoid deleting commentary. A chain `f A := f B := C => …`
+    /// is checked once, on its last link, which holds the shared annotation.
     pub fn redundant_method_codomain(
         &self,
         assignment: &ExprAssign,
@@ -882,6 +883,9 @@ impl Analysis {
     ) -> Option<TextRange> {
         let installation = self.installation_for(assignment, source)?;
         let parts = assignment.parts();
+        if parts.chained().is_some() {
+            return None;
+        }
         let annotation = codomain_annotation(&parts)?;
         let annotated = ObjectName::new(annotation.symbol_name()?);
         let repeats_typical_value = match &installation.method.head {
@@ -968,7 +972,9 @@ impl Analysis {
         others_agree.then(|| codomain.clone())
     }
 
-    /// Deduces an installed method's result class from its implementation and declared annotation.
+    /// Deduces an installed method's result class from its implementation and
+    /// declared annotation. A chain `f A := f B := C => …` is deduced once, on
+    /// its last link, which holds the shared annotation and lambda.
     pub fn method_codomain_deduction(
         &self,
         assignment: &ExprAssign,
@@ -977,7 +983,7 @@ impl Analysis {
     ) -> Option<MethodCodomainDeduction> {
         let installation = self.installation_for(assignment, source)?;
         let parts = assignment.parts();
-        if matches!(parts.target, AssignmentTarget::New(_)) {
+        if matches!(parts.target, AssignmentTarget::New(_)) || parts.chained().is_some() {
             return None;
         }
         // The annotation precedes the installed lambda, while the codomain is
@@ -1036,10 +1042,12 @@ impl Analysis {
 }
 
 /// The codomain written for an installation: the annotation of `f T := C =>
-/// …`, or the key of an annotated value `C => …` of the other forms.
+/// …`, or the key of an annotated value `C => …` of the other forms. Every
+/// link of a chain `f A := f B := C => …` shares the annotation of the last.
 fn codomain_annotation<'ast>(parts: &AssignmentParts<'ast>) -> Option<&'ast Expr> {
     parts.codomain.or(match parts.value {
         Expr::Option(annotated) => Some(&annotated.key),
+        Expr::Assign(chained) => codomain_annotation(&chained.parts()),
         _ => None,
     })
 }
