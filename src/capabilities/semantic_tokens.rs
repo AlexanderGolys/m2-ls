@@ -2365,11 +2365,11 @@ matchingMacroClose = (src, bodyStart, outerName) -> (
     }
 
     /// A subscript spelling one object of the kind of one of its parts reads
-    /// as one token: `3_R` a number, `RR_53` a ring. An access keeps its
-    /// parts: the base its own colour, the operator an accessor, a literal
-    /// selector what it selects, a generator of `R` in `R_0`, a member in
-    /// `L_0` and `L#0`. The membership tests `#?` and `.?` select nothing and
-    /// are plain operators.
+    /// as one token: `3_R` a number, `RR_53` a ring. Any other subscript
+    /// keeps its parts, with `_` a plain operator: a generator of `R` in
+    /// `R_0`, a number in `L_0`. A member access `L#0` marks its operator an
+    /// accessor and its literal selector a member. The membership tests `#?`
+    /// and `.?` select nothing and are plain operators.
     #[test]
     fn constant_subscripts_are_single_tokens_and_accesses_keep_their_parts() {
         let text = "R = QQ[x, y]\n3_R + R_0\nRR_53\nL = {1, 2}\nL_0\nR_i\nL#0\nL#?0\nL.?k\n";
@@ -2394,11 +2394,11 @@ matchingMacroClose = (src, bodyStart, outerName) -> (
                 M2SemanticTokenType::Type,
                 M2SemanticTokenModifier::Ring.bit(),
             ),
-            (1, 7, M2SemanticTokenType::Operator, access),
+            (1, 7, M2SemanticTokenType::Operator, 0),
             (1, 8, M2SemanticTokenType::Variable, generator),
-            (4, 1, M2SemanticTokenType::Operator, access),
-            (4, 2, M2SemanticTokenType::Property, 0),
-            (5, 1, M2SemanticTokenType::Operator, access),
+            (4, 1, M2SemanticTokenType::Operator, 0),
+            (4, 2, M2SemanticTokenType::Number, 0),
+            (5, 1, M2SemanticTokenType::Operator, 0),
             (6, 1, M2SemanticTokenType::Operator, access),
             (6, 2, M2SemanticTokenType::Property, 0),
         ] {

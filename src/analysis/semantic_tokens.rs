@@ -324,7 +324,8 @@ where
         }
     }
 
-    /// Records a literal selector as a ring generator or property key.
+    /// Records a literal selector: a member of `L#0`, or a generator of `R`
+    /// in `R_0`. Any other subscript, as `L_0`, selects no member.
     fn register_selector<'ast>(
         &mut self,
         owner: &impl Spanned,
@@ -340,24 +341,26 @@ where
         let Some(range) = self.source.range_for_syntax(owner) else {
             return;
         };
-        let knowledge = self.knowledge_provider.at_position(range.start);
-        let ring = if subscript {
-            let checker = TypeChecker::new(self.analysis, &knowledge);
-            let session = InferenceSession::new(&checker, self.source, self.source.syntax());
-            let scope = self.analysis.find_scope_at(range.start).unwrap_or(0);
-            session
-                .infer(left, scope)
-                .single()
-                .is_some_and(|base| knowledge.descends_from(base, CoreType::Ring))
-        } else {
-            false
-        };
-        let role = if ring {
+        let role = if !subscript {
+            SourceSemanticRole::PropertyKey
+        } else if self.is_ring(left, range.start) {
             self.analysis.ring_generator_role(range)
         } else {
-            SourceSemanticRole::PropertyKey
+            return;
         };
         self.register_role(right, role);
+    }
+
+    /// Whether `expression` infers to a ring at `position`.
+    fn is_ring(&self, expression: &Expr, position: Position) -> bool {
+        let knowledge = self.knowledge_provider.at_position(position);
+        let checker = TypeChecker::new(self.analysis, &knowledge);
+        let session = InferenceSession::new(&checker, self.source, self.source.syntax());
+        let scope = self.analysis.find_scope_at(position).unwrap_or(0);
+        session
+            .infer(expression, scope)
+            .single()
+            .is_some_and(|base| knowledge.descends_from(base, CoreType::Ring))
     }
 }
 
@@ -426,8 +429,11 @@ where
         if index || operator == <Token![#?]>::SPELLING {
             self.register_type_key(&node.right);
         }
-        if index || subscript {
+        // Only `#` and `.` access members; `_` is an ordinary operator.
+        if index {
             self.register_access_operator(&node.op);
+        }
+        if index || subscript {
             self.register_selector(node, &node.left, &node.right, subscript);
         }
         if matches!(node.op, m2_syn::nodes::BinaryOperator::Space(_)) {

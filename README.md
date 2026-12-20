@@ -186,8 +186,8 @@ modifiers, so themes can inherit the standard type's styling.
 | Other functions, scripted functors (`id`, `Ext`), commands and manipulators (`exit`, `endl`) | `function` | According to `defaultLibrary` policy |
 | File values (`stdio`) | `variable` | |
 | Ring generators | `variable` | `algebraic` |
-| Access operators (`_` of `S_1`, `.`, binary `#`) | `operator` | `memberAccess` |
-| Literal selectors (`0` of `L_0` or `L#0`) | `property` | |
+| Access operators (`.`, binary `#`) | `operator` | `memberAccess` |
+| Literal selectors (`0` of `L#0`) | `property` | |
 | Installation domains and codomains (`ZZ`, `List` in `f ZZ := List => ...`) | `typeParameter` | |
 | SimpleDoc section keywords, `document` option names, and links (`TO`, `TOH`, `TO2`) | `decorator` | |
 | TeX delimiters and other hypertext constructors | `macro` | |
@@ -209,9 +209,9 @@ Ring generators include `x` and `y` in `RR[x, y]`, or the whole `x_1` in
 `QQ[x_0 .. x_2]`. The indexed table `x` itself does not carry `algebraic`.
 
 A subscript spelling one object of the kind of one of its parts is a single
-token: `1_S` is a `number`, `RR_53` a `type`. Other accesses keep their parts:
-in `S_1` the ring `S` stays a `type`, the `_` is a `memberAccess` operator, and the
-`1` is the generator it selects.
+token: `1_S` is a `number`, `RR_53` a `type`. Other subscripts keep their parts,
+with `_` a plain `operator`: in `S_1` the ring `S` stays a `type` and the `1` is
+the generator it selects, while the `0` of `L_0` stays a `number`.
 
 The runtime class decides `method` versus `function`, independently of the
 call syntax or documented signatures. An installation head keeps its normal
