@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2.14.0 - 2026-12-20
+
+- `formatting.layout.splitLists` (boolean, default `false`, `true` in the
+  `experimental` profile): once any element of a `{…}` list starts a line of
+  its own, every element does, one per line. Read under
+  `lines.breaks = "normalize"`.
 
 - `E40 method-positional-argument` (error) flags a `method(...)` call given
   an argument that is no option, as in `method(Dispatch => Thing, a)`:
