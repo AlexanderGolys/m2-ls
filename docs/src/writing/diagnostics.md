@@ -141,6 +141,7 @@ next.
 | `S28` | `composed-lambda` | hint | `x -> foo bar x` expressible as `foo @@ bar`, with named unary functions; `x -> foo x#0` as `foo @@ first` |
 | `S29` | `prefer-for-loop` | hint | a local counter initialized before a `while`, incremented once per iteration, and unused outside the loop |
 | `S30` | `redundant-for-start` | hint | an explicit `from 0` clause, the default start of a numeric `for` loop |
+| `S38` | `forwarding-lambda` | hint | `toString T := x -> f x` expressible as `toString T := f`, for a method installation whose function is already bound where the lambda is written |
 | `S35` | `prefer-first` | hint | `L#0` expressible as `first L`; a subject the same statement indexes further keeps its index, as in `(a, b) = (y#0, y#1)`, as do an assignment target and a hash table, whose `h#0` looks up the key `0` |
 | `S36` | `prefer-import-from` | hint | `precedence := value Core#"private dictionary"#"precedence"` expressible as `importFrom_Core {"precedence"}`, which makes the symbol itself visible; only a statement of its own, since an import inside a function body comes after its names are resolved |
 | `S37` | `single-letter-export` | warning | a single-letter export Macaulay2 lets through, a synonym `"t" => "temperature"` or a non-ASCII letter, which takes the name sessions give their ring variables and locals |

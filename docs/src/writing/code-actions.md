@@ -186,10 +186,15 @@ Each rule can be disabled independently. For example,
 `-- m2-ls: disable composed-lambda` silences `S28` while keeping
 `partial-application-lambda` (`S18`) enabled.
 
-A bare forward such as `c -> inlineOf c` is left alone: `inlineOf` in its
-place would be looked up when the line runs rather than when the callback is
-called, which breaks a name bound later, and would be a function of another
-class, which installations and checks of the callback's class notice.
+**Replace forwarding closure with the function** — `S38`
+: `toString T := x -> f x` → `toString T := f`. Only the value of a method
+  installation qualifies, which takes any function whatever its class, and
+  only a lowercase `f` bound above the lambda, by the source or a library.
+
+Elsewhere a bare forward such as `c -> inlineOf c` is left alone: `inlineOf`
+in its place would be looked up when the line runs rather than when the
+callback is called, which breaks a name bound later, and would be a function
+of another class, which checks of the callback's class notice.
 
 **Use self-initializing constructor call** — `S19`
 : `new T from value` → `T value`, when the metaclass is known to inherit from

@@ -332,6 +332,18 @@ COMPOSED_LAMBDA {
         severity: HINT,
     }
 
+    /// A lambda passing its sole parameter straight to a named unary function,
+    /// which the function itself replaces.
+    ///
+    /// ```m2
+    /// toString Rod := rod' -> toJSON rod'
+    /// ```
+FORWARDING_LAMBDA {
+        code: "S38",
+        name: "forwarding-lambda",
+        severity: HINT,
+    }
+
     /// The first element read by index, which `first` names. A subject
     /// indexed past its first element in the same statement keeps the
     /// index, parallel to the others, as does an assignment target or a

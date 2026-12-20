@@ -41,7 +41,7 @@ mod private_import;
 mod unary_call;
 
 use boolean_comparison::BooleanComparison;
-use composition::{LambdaComposition, MappingComposition};
+use composition::{ForwardingLambda, LambdaComposition, MappingComposition};
 use constructor_call::ConstructorCall;
 use decided_operand::DecidedOperands;
 use first_element::FirstElement;
@@ -70,6 +70,9 @@ pub enum RewriteKind {
     MappingComposition,
     /// A lambda forwarding its parameter through two unary function calls.
     LambdaComposition,
+    /// A lambda forwarding its parameter to one unary function, which can
+    /// stand for the lambda.
+    ForwardingLambda,
     /// A Boolean expression strictly compared with `true` or `false`.
     BooleanComparison,
     /// An `and` or `or` with an operand whose value the program decides.
@@ -110,6 +113,7 @@ impl RewriteKind {
             Self::NullReturnGuard
                 | Self::MappingComposition
                 | Self::LambdaComposition
+                | Self::ForwardingLambda
                 | Self::BooleanComparison
                 | Self::DecidedOperand
                 | Self::PartialApplicationLambda
@@ -137,6 +141,7 @@ impl RewriteKind {
             Self::NullReturnGuard => &catalog::NULL_RETURN_GUARD,
             Self::MappingComposition => &catalog::MAPPED_COMPOSITION,
             Self::LambdaComposition => &catalog::COMPOSED_LAMBDA,
+            Self::ForwardingLambda => &catalog::FORWARDING_LAMBDA,
             Self::BooleanComparison => &catalog::REDUNDANT_BOOLEAN_COMPARISON,
             Self::DecidedOperand => &catalog::DECIDED_BOOLEAN_OPERAND,
             Self::PartialApplicationLambda => &catalog::PARTIAL_APPLICATION_LAMBDA,
@@ -269,6 +274,10 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
                             .find(|cell| cell.document_range().contains(&bytes.start))
                             .is_some_and(|cell| cell.is_redundant_grouping(parentheses))
                     }
+                    RewriteKind::ForwardingLambda => ForwardingLambda::of(site.expression)
+                        .is_some_and(|forwarding| {
+                            forwarding.is_bound_before(site.expression, analysis, source, knowledge)
+                        }),
                     RewriteKind::MappingComposition => MappingComposition::of(site.expression)
                         .is_some_and(|mapping| mapping.is_applicable(analysis, source, knowledge)),
                     RewriteKind::FirstElement => {
@@ -397,6 +406,8 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
             None,
             replacement,
         );
+        let replacement = self.forwarding_lambda(expression);
+        self.push(RewriteKind::ForwardingLambda, expression, None, replacement);
         let replacement = self.partial_application_lambda(expression);
         self.push(
             RewriteKind::PartialApplicationLambda,
@@ -549,6 +560,21 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
     fn lambda_composition(&mut self, expression: &'ast Expr) -> Option<String> {
         let composition = self.composition(LambdaComposition::of(expression)?)?;
         Some(self.in_place(expression, composition, <Token![@@]>::SPELLING))
+    }
+
+    /// The function standing for `x -> f x` installed as a method, as in
+    /// `toString T := x -> f x`. An installation takes any function, so the
+    /// lambda's class does not matter there, as it does elsewhere.
+    fn forwarding_lambda(&self, expression: &Expr) -> Option<String> {
+        let Some(Expr::Assign(assignment)) = self.parent else {
+            return None;
+        };
+        let parts = assignment.parts();
+        if !ptr::eq(parts.value, expression) || parts.installation_domains().is_empty() {
+            return None;
+        }
+        let forwarding = ForwardingLambda::of(expression)?;
+        Some(self.text(forwarding.function).trim().to_owned())
     }
 
     /// `f @@ g` for `composition`, its `x#0` covered by the rewrite.

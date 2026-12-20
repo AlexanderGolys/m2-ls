@@ -2322,6 +2322,35 @@ async fn forwarding_callbacks_have_separate_rules_and_quick_fixes() {
     session.shutdown().await;
 }
 
+/// A lambda forwarding to one function is simplified only as the value of a
+/// method installation, and only when the function is already bound there.
+#[tokio::test]
+async fn forwarding_lambda_simplifies_only_installed_bound_functions() {
+    let mut session = DocumentSession::open("").await;
+    for (source, flagged) in [
+        ("toString List := rod' -> net rod'\n", true),
+        (
+            "render = x -> x\ntoString List := rod' -> render rod'\n",
+            true,
+        ),
+        (
+            "toString List := rod' -> later rod'\nlater = x -> x\n",
+            false,
+        ),
+        ("toString List := rod' -> Wrap rod'\n", false),
+        ("result = rod' -> net rod'\n", false),
+    ] {
+        session.replace(source).await;
+        let hints = session
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic["code"] == "S38")
+            .count();
+        assert_eq!(hints, usize::from(flagged), "{source}");
+    }
+    session.shutdown().await;
+}
+
 /// Style simplifications are hints naming the shorter form, and their rewrite
 /// is the hint's preferred quick fix. Where the hint is turned off, the
 /// rewrite stays available as a refactor.

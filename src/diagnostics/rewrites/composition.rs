@@ -4,7 +4,7 @@ use m2_syn::nodes::{Expr, ExprBinary, FunctionParams};
 use m2_syn::Spanned;
 
 use crate::analysis::Analysis;
-use crate::object_registry::ObjectRegistry;
+use crate::object_registry::{ObjectKnowledge, ObjectName, ObjectRegistry};
 use crate::source::{SourceNavigation, SyntaxSource};
 use crate::syntax::ExpressionSyntax;
 use crate::typesystem::{CoreType, TypeKnowledge};
@@ -173,5 +173,63 @@ impl<'ast> LambdaComposition<'ast> {
     /// PascalCase names may denote constructors rather than functions.
     pub fn has_function_names(self) -> bool {
         UnarySymbolCall::has_function_name(self.outer) && self.inner.has_function_name()
+    }
+}
+
+/// A variadic lambda applying one named function to its sole parameter,
+/// `x -> f x`, which `f` replaces. Naming the function alone evaluates it
+/// where the lambda is written rather than where it is called, so the name
+/// must already be bound there, and only lowercase names, which denote
+/// functions rather than type constructors, are accepted.
+#[derive(Debug, Clone, Copy)]
+pub struct ForwardingLambda<'ast> {
+    /// The function the lambda forwards to.
+    pub function: &'ast Expr,
+}
+
+impl<'ast> ForwardingLambda<'ast> {
+    /// Recognizes `x -> f x` where `f` is not the parameter itself.
+    pub fn of(expression: &'ast Expr) -> Option<Self> {
+        let Expr::Function(lambda) = expression else {
+            return None;
+        };
+        let FunctionParams::Variadic(parameter) = &lambda.params else {
+            return None;
+        };
+        let call = UnarySymbolCall::of(&lambda.body)?;
+        let parameter = parameter.text();
+        (call.argument.symbol_name()? == parameter
+            && call.function.symbol_name()? != parameter
+            && UnarySymbolCall::has_function_name(call.function))
+        .then_some(Self {
+            function: call.function,
+        })
+    }
+}
+
+impl ForwardingLambda<'_> {
+    /// Whether the function is bound where `lambda` is written: by the
+    /// source above it or by a library, so that naming it there and calling
+    /// it later reach the same function.
+    pub fn is_bound_before(
+        self,
+        lambda: &Expr,
+        analysis: &Analysis,
+        source: &(impl SyntaxSource + ?Sized),
+        registry: &ObjectRegistry,
+    ) -> bool {
+        let (Some(name), Some(position)) = (
+            self.function.symbol_name(),
+            source.position_for_syntax(lambda),
+        ) else {
+            return false;
+        };
+        let knowledge = registry.at(position);
+        // The lambda's own scope defers its body, so a name bound further
+        // down still resolves from inside it; here only a binding above counts.
+        analysis
+            .visible_source_binding_at(name, position, &knowledge)
+            .is_some_and(|binding| binding.range.start <= position)
+            || knowledge.get_record(&ObjectName::new(name)).is_some()
     }
 }
