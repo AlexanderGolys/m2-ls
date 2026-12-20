@@ -338,7 +338,7 @@ Every `m2-ls` diagnostic under the cursor also offers two actions that write a
 **Remove redundant codomain annotation** — `S27`
 
 Removes an installation’s `Type =>` annotation when it repeats the method’s
-explicit `TypicalValue`, allowing the installation to inherit that value.
+explicit `TypicalValue`, or the type its installed composition `f @@ g` returns as `f` does, allowing the installation to inherit that value.
 
 ## SimpleDoc documentation placeholders
 

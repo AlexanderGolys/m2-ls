@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `S27 redundant-method-codomain` also flags an annotation repeating what an
+  installed composition `f @@ g` returns as `f` does, as `Net` in
+  `net Rod := Net => net @@ rodOutline`, and offers to remove it.
+
 ## 2.14.0 - 2026-12-20
 
 - `formatting.layout.splitLists` (boolean, default `false`, `true` in the

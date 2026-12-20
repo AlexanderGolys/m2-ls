@@ -17,7 +17,8 @@ use super::*;
 use crate::macaulay2::Macaulay2Conventions;
 use crate::source::SyntaxSource;
 use crate::syntax::{
-    AssignmentOperator, AssignmentSyntax, AssignmentTarget, LambdaSyntax, NewSyntax,
+    AssignmentOperator, AssignmentParts, AssignmentSyntax, AssignmentTarget, LambdaSyntax,
+    NewSyntax,
 };
 
 /// The callable that installs a method by a call, `installMethod(f, T, g)`.
@@ -867,27 +868,37 @@ impl Analysis {
         }
     }
 
-    /// Finds an explicit installation annotation that repeats its method's
-    /// declared typical value. The returned range includes the annotation arrow
-    /// and following whitespace, leaving the installed expression intact.
-    /// Annotations containing comments are retained to avoid deleting commentary.
+    /// Finds an explicit installation annotation that repeats what the
+    /// method already yields: its declared typical value, or the codomain
+    /// inference deduces from the installed function. The returned range
+    /// includes the annotation arrow and following whitespace, leaving the
+    /// installed expression intact. Annotations containing comments are
+    /// retained to avoid deleting commentary.
     pub fn redundant_method_codomain(
         &self,
         assignment: &ExprAssign,
         source: &(impl SyntaxSource + ?Sized),
+        knowledge: &(impl TypeKnowledge + ?Sized),
     ) -> Option<TextRange> {
         let installation = self.installation_for(assignment, source)?;
-        let MethodHead::Function(name) = &installation.method.head else {
-            return None;
-        };
-        let function = self.function_at(name.name(), installation.span.start)?;
-        if !function.is_method_function() {
-            return None;
-        }
         let parts = assignment.parts();
         let annotation = codomain_annotation(&parts)?;
         let annotated = ObjectName::new(annotation.symbol_name()?);
-        if function.typical_value.as_ref() != Some(&annotated) {
+        let repeats_typical_value = match &installation.method.head {
+            MethodHead::Function(name) => self
+                .function_at(name.name(), installation.span.start)
+                .is_some_and(|function| {
+                    function.is_method_function()
+                        && function.typical_value.as_ref() == Some(&annotated)
+                }),
+            MethodHead::Operator(_) => false,
+        };
+        if !repeats_typical_value
+            && self
+                .composition_codomain(installation, parts.value, source, knowledge)
+                .as_ref()
+                != Some(&annotated)
+        {
             return None;
         }
         let value = match parts.value {
@@ -900,6 +911,61 @@ impl Analysis {
             return None;
         }
         Some(source.range_for_bytes(start..end))
+    }
+
+    /// The type `value` returns when it is a composition `f @@ g`: what `f`
+    /// returns whatever `g` hands it, when every installation of `f` agrees
+    /// on one type. Lambdas are left out: an unannotated lambda is asked to
+    /// state its deducible codomain (T03), not to drop it.
+    ///
+    /// When `f` is the very method `installation` extends, as in
+    /// `net Rod := Net => net @@ rodOutline`, `f` is the library's, and the
+    /// other installations must agree with it: this one cannot vouch for itself.
+    fn composition_codomain(
+        &self,
+        installation: &MethodInstallation,
+        value: &Expr,
+        source: &(impl SyntaxSource + ?Sized),
+        knowledge: &(impl TypeKnowledge + ?Sized),
+    ) -> Option<ObjectName> {
+        let value = match value {
+            Expr::Option(annotated) => annotated.value.as_ref(),
+            value => value,
+        };
+        let operands = value
+            .unparenthesized()?
+            .infix_operands()
+            .filter(|operands| operands.operator == <Token![@@]>::SPELLING)?;
+        let outer = operands.left.symbol_name()?;
+        let position = source.position_for_syntax(operands.left)?;
+        let checker = TypeChecker::new(self, knowledge);
+        let anything = [InferredType::unknown()];
+        let scope = self.find_scope_at(position).unwrap_or(0);
+        let local = checker.called_function_at(outer, scope, position, knowledge);
+        let extends_outer = matches!(
+            &installation.method.head, MethodHead::Function(head) if head.name() == outer
+        );
+        let returned = match local.filter(|_| !extends_outer) {
+            Some(function) => {
+                checker.resolve_local_call_return_type(function, &anything, position, knowledge)
+            }
+            None => checker.resolve_external_call_return_type(
+                &ObjectName::new(outer),
+                &anything,
+                &[],
+                position,
+                knowledge,
+            ),
+        }?;
+        let codomain = returned
+            .single()
+            .filter(|codomain| **codomain != CoreType::Thing.object_name())?;
+        let others_agree = local.filter(|_| extends_outer).is_none_or(|function| {
+            self.effective_installations(function)
+                .filter(|other| other.id != installation.id)
+                .all(|other| other.method.codomain.as_ref() == Some(codomain))
+        });
+        others_agree.then(|| codomain.clone())
     }
 
     /// Deduces an installed method's result class from its implementation and declared annotation.
@@ -971,7 +1037,7 @@ impl Analysis {
 
 /// The codomain written for an installation: the annotation of `f T := C =>
 /// …`, or the key of an annotated value `C => …` of the other forms.
-fn codomain_annotation<'ast>(parts: &crate::syntax::AssignmentParts<'ast>) -> Option<&'ast Expr> {
+fn codomain_annotation<'ast>(parts: &AssignmentParts<'ast>) -> Option<&'ast Expr> {
     parts.codomain.or(match parts.value {
         Expr::Option(annotated) => Some(&annotated.key),
         _ => None,

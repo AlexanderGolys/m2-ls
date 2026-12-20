@@ -137,7 +137,7 @@ next.
 | `S32` | `error-catching-rewrite` | hint | a `??` rewrite of `S04`, `S11` or `S24` whose tested value may fail, which `??` would turn into the fallback; only with [`errorCatchingRewrites`](../getting-started/configuration.md#diagnostics) |
 | `S25` | `prefer-augmented-assignment` | hint | `prefix = prefix \| "X"` expressible as `prefix \|= "X"`, for a symbol target and an operator with an augmented form |
 | `S26` | `constant-condition` | hint | an `if` or `while` condition with one value, as `if 2^10 > 1000` or, in a method on `ZZ`, `if instance(n, Number)`, so one branch never runs; a bare `true` or `false` is left alone |
-| `S27` | `redundant-method-codomain` | hint | an installation annotation repeats its method declaration’s `TypicalValue`; fix: remove the annotation and inherit the default |
+| `S27` | `redundant-method-codomain` | hint | an installation annotation repeats its method declaration’s `TypicalValue`, or the type the installed composition `f @@ g` returns as `f` does; fix: remove the annotation and inherit the default |
 | `S28` | `composed-lambda` | hint | `x -> foo bar x` expressible as `foo @@ bar`, with named unary functions; `x -> foo x#0` as `foo @@ first` |
 | `S29` | `prefer-for-loop` | hint | a local counter initialized before a `while`, incremented once per iteration, and unused outside the loop |
 | `S30` | `redundant-for-start` | hint | an explicit `from 0` clause, the default start of a numeric `for` loop |
@@ -522,4 +522,5 @@ an unknown name as a Symbol.
 `specNet = method(Dispatch => Thing, TypicalValue => SpecNet)`, the installation
 `specNet SpecNet := SpecNet => identity` can be simplified to
 `specNet SpecNet := identity`. Differing annotations remain as overrides.
-The removal fix preserves the implementation and retains annotations containing comments.
+The same hint fires on `net Rod := Net => net @@ rodOutline`, whose composition
+already returns what `net` does. The removal fix preserves the implementation and retains annotations containing comments.

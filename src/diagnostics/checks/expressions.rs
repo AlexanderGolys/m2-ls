@@ -1557,16 +1557,16 @@ impl<'a> ExpressionChecks<'a, '_> {
     /// A method installation whose codomain inference can supply, or whose
     /// annotated codomain contradicts the inferred result type.
     fn install_codomain(&mut self, assignment: &ExprAssign, knowledge: &ObjectRegistryView<'_>) {
-        if let Some(range) = self
-            .context
-            .analysis
-            .redundant_method_codomain(assignment, self.context.source)
-        {
+        if let Some(range) = self.context.analysis.redundant_method_codomain(
+            assignment,
+            self.context.source,
+            knowledge,
+        ) {
             self.sink.spawn(
                 &catalog::REDUNDANT_METHOD_CODOMAIN,
                 Finding::new(
                     range,
-                    "This annotation repeats the method's TypicalValue and can be removed.",
+                    "This annotation repeats the codomain the method already has, from its TypicalValue or its implementation, and can be removed.",
                 )
                 .with_fix("Remove redundant codomain annotation", range, ""),
             );

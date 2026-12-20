@@ -1137,12 +1137,15 @@ LIST_RECORD_SHAPE {
         severity: WARNING,
     }
 
-    /// An installation explicitly annotates the same result type already
-    /// declared by its method's `TypicalValue`. Remove the annotation to inherit it.
+    /// An installation explicitly annotates the result type its method
+    /// already has: the `TypicalValue` its declaration gives, or the type the
+    /// composition `f @@ g` it installs returns as `f` does. Remove the
+    /// annotation to inherit it.
     ///
     /// ```m2
     /// specNet = method(Dispatch => Thing, TypicalValue => SpecNet)
     /// specNet SpecNet := SpecNet => identity
+    /// net Rod := Net => net @@ rodOutline
     /// ```
 REDUNDANT_METHOD_CODOMAIN {
         code: "S27",

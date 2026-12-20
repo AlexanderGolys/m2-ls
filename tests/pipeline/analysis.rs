@@ -6120,6 +6120,22 @@ async fn redundant_method_codomains_offer_removal() {
     session.shutdown().await;
 }
 
+/// A composition `f @@ g` returns what `f` does, so annotating that type is repeated.
+#[tokio::test]
+async fn composition_codomain_annotation_is_redundant() {
+    let mut session = DocumentSession::open("").await;
+    let prelude = "Rod = new Type of HashTable\nrodOutline = method()\nrodOutline Rod := Net => x -> net \"rod\"\n";
+    for (installation, redundant) in [
+        ("net Rod := Net => net @@ rodOutline", true),
+        ("net Rod := net @@ rodOutline", false),
+        ("net Rod := String => net @@ rodOutline", false),
+    ] {
+        let source = format!("{prelude}{installation}\n");
+        replace_and_assert_diagnostic(&mut session, &source, "S27", redundant).await;
+    }
+    session.shutdown().await;
+}
+
 /// Every domain receives the redundant-annotation hint, and Fix All removes
 /// all repeated codomains while preserving the installed function bodies.
 #[tokio::test]
