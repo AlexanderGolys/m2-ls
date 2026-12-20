@@ -68,7 +68,8 @@ has `algebraic`. A method installation keeps its `method` type and adds
   retains its own token classification.
 
 `memberAccess`
-: Marks part-selection operators: `_`, `.`, and binary `#`.
+: Marks part-selection operators: `.` and binary `#`. The subscript `_` is an
+  ordinary installable operator and has none.
   A theme can deemphasize them so the base and selected member stand out.
   Prefix `#`, which computes a length, and the membership tests `.?` and
   `#?`, which select nothing, have no `memberAccess` modifier.

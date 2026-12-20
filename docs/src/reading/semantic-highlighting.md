@@ -97,7 +97,7 @@ makes `area` a method, `twice = n -> …` a function.
 | `algebraic` | | a ring generator or a known nonnumeric value living over a ring | `x`, an ideal, a module, a matrix |
 | `ring`, `module`, `morphism`, `complex`, `functor`, `structure`, `space` | | an object of that [algebraic kind](#kinds) | `R = QQ[x]`, an ideal, a matrix, `HH`, a variety |
 | `optionalParameter` | | an option key | `Strategy` in `Strategy => Linear` |
-| `memberAccess` | | an operator selecting a part of its left operand | `_` in `S_1`, `.` and binary `#` |
+| `memberAccess` | | an operator selecting a part of its left operand | `.` and binary `#` |
 | `example` | | code run as a documentation example | the lines under `Example` |
 | `test` | | code inside a `TEST` block | the body of `TEST ///…///` |
 | `strong` | | bold documentation text | `{\bf …}`, `BOLD`, a headline |
@@ -206,16 +206,17 @@ single token; every other access keeps its parts:
 R = §type|RR_53§                   -- RR_53 type: one field of that precision
 S = §type|R§[§variable.declaration.algebraic|x§, §variable.declaration.algebraic|y§]
 1_S                         -- 1_S number: the number 1, in S
-S_§variable.algebraic|1§                         -- S type · _ operator+access · 1 variable+algebraic
+S_§variable.algebraic|1§                         -- S type · _ operator · 1 variable+algebraic
 L = {§type|S§_§variable.algebraic|0§, §type|S§_§variable.algebraic|1§}
-L_§property|0§                         -- L variable · _ operator+access · 0 property
+L_0                         -- L variable · _ operator · 0 number
 L#§variable|i§                         -- # operator+access · i variable
 ```
 
-A literal selector is colored by what it selects: a generator in `S_1`, a
-member in `L_0`. The `memberAccess` modifier marks the operators that select — `_`,
-`.` and binary `#` — so a theme can fade them and let the base and
-the selector stand out, as `x.1` reads in many Rust themes. Prefix `#L`, the
+A selector after `_` is colored by what it is: a generator in `S_1`, a
+number in `L_0`. The `_` itself stays a plain operator, since packages install
+it for whatever they like. The `memberAccess` modifier marks the operators that
+always select — `.` and binary `#` — so a theme can fade them and let the base
+and the selector stand out, as `x.1` reads in many Rust themes. Prefix `#L`, the
 length, is a computation and stays a plain operator, and so do the membership
 tests `.?` and `#?`, which select nothing. More on how rings are
 read in [Rings and their variables](rings.md).
