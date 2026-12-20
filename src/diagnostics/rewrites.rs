@@ -562,17 +562,8 @@ impl<'ast, 'source, Source: SourceNavigation + ?Sized> RewriteSites<'ast, 'sourc
         Some(self.in_place(expression, composition, <Token![@@]>::SPELLING))
     }
 
-    /// The function standing for `x -> f x` installed as a method, as in
-    /// `toString T := x -> f x`. An installation takes any function, so the
-    /// lambda's class does not matter there, as it does elsewhere.
+    /// The function standing for `x -> f x`, which is `f` itself.
     fn forwarding_lambda(&self, expression: &Expr) -> Option<String> {
-        let Some(Expr::Assign(assignment)) = self.parent else {
-            return None;
-        };
-        let parts = assignment.parts();
-        if !ptr::eq(parts.value, expression) || parts.installation_domains().is_empty() {
-            return None;
-        }
         let forwarding = ForwardingLambda::of(expression)?;
         Some(self.text(forwarding.function).trim().to_owned())
     }

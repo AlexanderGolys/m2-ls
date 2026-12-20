@@ -187,14 +187,10 @@ Each rule can be disabled independently. For example,
 `partial-application-lambda` (`S18`) enabled.
 
 **Replace forwarding closure with the function** — `S38`
-: `toString T := x -> f x` → `toString T := f`. Only the value of a method
-  installation qualifies, which takes any function whatever its class, and
-  only a lowercase `f` bound above the lambda, by the source or a library.
-
-Elsewhere a bare forward such as `c -> inlineOf c` is left alone: `inlineOf`
-in its place would be looked up when the line runs rather than when the
-callback is called, which breaks a name bound later, and would be a function
-of another class, which checks of the callback's class notice.
+: `x -> f x` → `f`. Only a lowercase `f` bound above the lambda, by the
+  source or a library, qualifies: naming it there looks it up when the line
+  runs, so a name bound later keeps its closure. Fixed parameter lists,
+  extra statements and arguments, and PascalCase callees keep their wrappers.
 
 **Use self-initializing constructor call** — `S19`
 : `new T from value` → `T value`, when the metaclass is known to inherit from

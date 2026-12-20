@@ -2175,9 +2175,8 @@ async fn boolean_comparisons_offer_simplification_hints_and_quick_fixes() {
 
 /// Composition and fixed-first-argument callbacks have separate diagnostics
 /// and edits, including parenthesized calls. Statements and parameter-dependent
-/// callees or fixed arguments keep their callback wrappers, and so does a bare
-/// forward `c -> inlineOf c`: `inlineOf` in its place would be looked up at
-/// once rather than when called, and be a function of another class.
+/// callees or fixed arguments keep their callback wrappers; a bare forward
+/// `c -> inlineOf c` has its own rule, S38.
 #[tokio::test]
 async fn forwarding_callbacks_have_separate_rules_and_quick_fixes() {
     let cases = [
@@ -2322,10 +2321,10 @@ async fn forwarding_callbacks_have_separate_rules_and_quick_fixes() {
     session.shutdown().await;
 }
 
-/// A lambda forwarding to one function is simplified only as the value of a
-/// method installation, and only when the function is already bound there.
+/// A lambda forwarding to one function is simplified to the function, when it
+/// is already bound where the lambda is written.
 #[tokio::test]
-async fn forwarding_lambda_simplifies_only_installed_bound_functions() {
+async fn forwarding_lambda_simplifies_to_a_bound_function() {
     let mut session = DocumentSession::open("").await;
     for (source, flagged) in [
         ("toString List := rod' -> net rod'\n", true),
@@ -2338,7 +2337,7 @@ async fn forwarding_lambda_simplifies_only_installed_bound_functions() {
             false,
         ),
         ("toString List := rod' -> Wrap rod'\n", false),
-        ("result = rod' -> net rod'\n", false),
+        ("result = rod' -> net rod'\n", true),
     ] {
         session.replace(source).await;
         let hints = session
