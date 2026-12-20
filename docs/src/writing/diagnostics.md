@@ -101,6 +101,7 @@ next.
 | `E37` | `export-shadows-prelude` | error | an `export` or `exportMutable` of a name a preloaded package exports, such as Core's `ideal`, which it replaces in every session loading the package |
 | `E38` | `export-shadows-package` | warning | an `export` or `exportMutable` of a name a popular package exports, such as Graphs' `graph`; a session loading both reaches only one of them |
 | `E39` | `single-letter-export-refused` | error | an `export` or `exportMutable` of an ASCII letter by its own name, `export {"x"}`, which Macaulay2 refuses, stopping the package load |
+| `E40` | `method-positional-argument` | error | a `method(...)` call given an argument that is no option, as `method(Dispatch => Thing, a)`; `method` takes options only |
 | `T01` | `parallel-assignment-type` | error | `(a, b) = 5` |
 | `T02` | `condition-type` | warning | an `if` or `while` condition known not to be `Boolean` |
 | `T03` | `install-codomain-missing` | hint | an installation other than `new` without a codomain that inference can deduce; fix: insert `ZZ =>`, or `TypicalValue => ZZ` in the `method(...)` when every installation returns `ZZ` |

@@ -1,6 +1,6 @@
 -- -*- coding: utf-8 -*-
 newPackage(
-    "FirstPackage",
+    "Package1",
     Version => "1.1",
     Date => "August 5, 2012",
     Authors => {
@@ -20,7 +20,7 @@ beginDocumentation()
 doc ///
  Node
   Key
-   FirstPackage
+   Package1
   Headline
      an example Macaulay2 package
   Description

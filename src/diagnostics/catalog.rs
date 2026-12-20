@@ -777,6 +777,20 @@ SINGLE_LETTER_EXPORT_REFUSED {
         severity: ERROR,
     }
 
+    /// A `method(...)` call given an argument that is no option. `method`
+    /// takes only options, so Macaulay2 refuses the call with "expected only
+    /// optional arguments"; the stray value is usually a name that belonged in
+    /// an option, or a leftover from an edit.
+    ///
+    /// ```m2
+    /// sent = method(Dispatch => Thing, TypicalValue => Option, a)
+    /// ```
+METHOD_POSITIONAL_ARGUMENT {
+        code: "E40",
+        name: "method-positional-argument",
+        severity: ERROR,
+    }
+
     /// `x <- y` used as an assignment target, alone or inside a parallel
     /// assignment. That never installs a callable method, so it is always an
     /// error; `<-` is overloaded only with

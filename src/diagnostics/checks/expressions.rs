@@ -306,6 +306,7 @@ impl<'a> ExpressionChecks<'a, '_> {
             self.dispatch_argument_type(call, &knowledge);
             self.call_options(call, &knowledge);
             self.binary_method_declaration(call);
+            self.method_positional_arguments(call);
             for entry in call.right.arguments().into_iter().flatten() {
                 self.option_symbol_convention(entry, &knowledge);
             }
@@ -1634,6 +1635,24 @@ impl<'a> ExpressionChecks<'a, '_> {
         let slot = function.option_slot?;
         (analysis.shared_codomain(function)? == codomain)
             .then(|| (installation.method.head.name().clone(), slot))
+    }
+
+    /// Reports each argument of a `method(...)` call that is no option:
+    /// `method` takes options only.
+    fn method_positional_arguments(&mut self, call: &ExprBinary) {
+        if call.method_class().is_none() {
+            return;
+        }
+        for argument in call.right.arguments().into_iter().flatten() {
+            if !matches!(argument, Expr::Option(_)) {
+                self.spawn(
+                    &catalog::METHOD_POSITIONAL_ARGUMENT,
+                    argument,
+                    "`method` takes only options, such as `TypicalValue => Type`; Macaulay2 \
+                     refuses this call with \"expected only optional arguments\"",
+                );
+            }
+        }
     }
 
     /// Reports the options a `method(Binary => true, …)` declaration cannot

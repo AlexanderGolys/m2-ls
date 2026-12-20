@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `E40 method-positional-argument` (error) flags a `method(...)` call given
+  an argument that is no option, as in `method(Dispatch => Thing, a)`:
+  `method` takes options only, and Macaulay2 refuses the call with
+  "expected only optional arguments".
+
 - A type error caused by a name with no binding that catalog packages
   export, such as `G = graph({{1, 2}})` without Graphs loaded, names those
   packages, the widely used ones first: `T05` and `E33` say "import it from
